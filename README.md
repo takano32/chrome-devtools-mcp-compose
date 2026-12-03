@@ -7,6 +7,9 @@ headless Google Chrome を1つのイメージに入れたもの。
 ポートは開かず、相手のボットからは見えない。抜けるとコンテナごと消える。
 2つのボット（Hermes と nilkani06）が同じ箱に同居しても、互いのタブもクッキーも見えない。
 
+MCP を HTTP で出す入口（compose の profile `http` の `gateway`。下の「HTTP で出す」）もある。MCP のセッション1本ごとに
+同じコンテナを1つ起こすので、分離の性質は既定と同じ。
+
 1本のブラウザを常駐させて複数の MCP で相乗りする形も残してある（compose の profile `shared`）。
 ログイン状態を残したいときや、1本を共有したいとき用。相乗りの性質（相手のタブもクッキーも
 見える）は下の「常駐ブラウザに相乗りする」を読んでから使う。
@@ -198,6 +201,76 @@ MCP がファイルを書くツール（`take_screenshot` の `filePath`、`perf
   （9224、9225）と動的な番号（32768、32769）の両方で、ホストから `/json/version` と ws 接続が通った。
   `Host: <コンテナ名>:9224` のように IP でも localhost でもない Host を付けると 500（Chrome の検査）。
 
+## 任意: HTTP で出す（profile `http` の `gateway`）
+
+chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio しか話せない。`--help` に transport・port・host の引数が無く、
+サーバー本体（`out/.../bin/chrome-devtools-mcp-main.js`）が作るトランスポートは `StdioServerTransport` だけ
+（同梱の MCP SDK には HTTP のトランスポートのクラスもあるが使っていない。`daemon.js` の `createServer` は
+`chrome-devtools` CLI のデーモンが使う `node:net` のソケットで、MCP の HTTP ではない）。
+外のエージェント（ChatGPT、Gemini、Claude のコネクタ）は HTTP の MCP しか繋げないので、間に立てる口が
+`gateway/gateway.js`（依存なしの node。MCP の Streamable HTTP を受けて stdio に変える）。
+
+```
+外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-docker の chrome）
+  ──127.0.0.1:10703──> gateway（このリポ） ──セッションごとに──> docker run -i --rm chrome-docker:local（Chrome 1本）
+```
+
+**セッション = コンテナ1つ = Chrome 1本。**`initialize` を受けるたびに `docker run -i --rm --init --memory 2g
+--pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-docker:local ...` を1つ起こし、
+その stdin/stdout に JSON-RPC を流す。`DELETE`、アイドル（30 分）、子の死、gateway の終了のどれかで
+`docker rm -f` して消す。CDP のポートは開かない（pipe）。
+
+```bash
+cp .env.example .env && chmod 600 .env     # CHROME_AGENT_MCP_TOKEN と DOCKER_GID を入れる
+docker compose up -d gateway               # profile http は名指しで自動で効く。イメージも作る
+curl -s 127.0.0.1:10703/healthz            # {"ok":true,"sessions":0}
+docker logs -f chrome-docker-gateway       # JSON の行（セッションの開閉、メソッド名だけ。本文は出さない）
+docker compose build gateway && docker compose up -d gateway   # gateway.js を直したら
+```
+
+**分かれるもの（セッション同士）。**タブ、クッキー、localStorage、キャッシュ、プロファイル、ネットワークの名前空間、
+メモリの天井（コンテナごとに 2GB）、プロセス（pids）。別のセッションの Chrome に CDP で繋ぐ口は無い。
+2026-12-03 に公式の MCP SDK のクライアントを2本繋いで確かめた：A が `example.com` で
+`document.cookie` と `localStorage` に書いても、B の `example.com` では `""` と `null`。B の `list_pages` に A のタブは出ない。
+`docker ps` にはセッションの数だけコンテナが並び（`chrome-docker-gw-<セッション ID の頭8字>-<連番>`）、A の
+`DELETE` で A のコンテナだけが消え、B は動き続けた。
+
+**共有されるもの。**同じイメージ（Chrome の版）、箱のカーネル、ホストの docker0 ブリッジと外向きの経路（出口の IP は同じ）。
+`gateway` 自体は1つで、全セッションの JSON-RPC がここを通る。
+
+**制限。**同時のセッションは既定 4（超えた `initialize` は 503 と `Retry-After: 30`）、アイドル 30 分、
+メモリは1セッション 2g。`.env` の `GATEWAY_MAX_SESSIONS`、`GATEWAY_SESSION_IDLE_MS`、`GATEWAY_CONTAINER_MEMORY`
+で変える（箱の空きメモリは 11.9GB で、1セッションは3ページで 360MB 前後）。
+
+**認証と守り。**
+- `Authorization: Bearer <CHROME_AGENT_MCP_TOKEN>` が合わない要求は 401。トークンが空だと gateway は起動しない。
+  sigbit の `PROXY_BEARER_TOKEN` と同じ値にする。sigbit が Google ログインを通した要求にだけ付ける。
+- sigbit が付ける `X-Forwarded-Email` は、セッションを開いた人としてログにだけ残す（判定には使わない）。
+- ⚠️ **gateway は `/var/run/docker.sock` を握る**（セッションごとにコンテナを起こすため）＝箱の docker の root と同じ権限。
+  起こすコマンドは固定で、クライアントの文字列は渡さない。依存は node の標準ライブラリと docker の CLI だけ
+  （supergateway のような npm の木は入れていない）。ブラウザ（Chrome）は別のコンテナに居るので、gateway にも docker.sock にも届かない。
+  gateway 自身は非 root、`read_only`、`cap_drop: ALL`、`no-new-privileges`。待ち受けは 127.0.0.1 だけ。
+- 各セッションの MCP に `--no-file-navigations`（file: への遷移を止める）と、`--blockedUrlPattern` でクラウドのメタデータ
+  （`169.254.169.254`）と docker0 のゲートウェイ（`172.17.0.1`）への遷移・リクエストを止めてある
+  （`MCP_ARGS` で差し替えられる）。2026-12-03 に `new_page` で試して、どちらも
+  `Navigation to ... is blocked by blocklist/allowlist rules` で止まった。**ホスト名での指定には効かない**
+  （その IP に向く DNS 名を踏まれると通る）。確実に止めるなら箱の `DOCKER-USER` で container から出る通信を落とす（未設定）。
+- 本文の大きさは 4MiB まで。
+
+**MCP の仕様との対応。**POST は SSE（`Accept` に `text/event-stream` があるとき。既定）か JSON（`application/json` だけのとき）で
+返す。通知と、サーバーからの要求への返事は 202。`GET` は 405（サーバーから勝手に流す通知は出さない。仕様は 405 を許す）。
+`DELETE` でセッションを閉じる。知らないセッション ID は 404（クライアントは再 `initialize` する）。
+chrome-devtools-mcp の `new_page` などが返す大きな応答（スクリーンショット、base64 で約 200KB）も通る。
+SSE には 15 秒ごとに `: keepalive` を流す。
+
+**実測（2026-12-03）。**`initialize` まで 0.75 秒、最初の `new_page` まで 1.8 秒（コンテナと Chrome の起動込み）。
+1セッション（ページ3枚）のメモリは約 360MB、gateway は 23MB。外から `kill -9` で gateway を落としても、
+stdin が閉じるので Chrome のコンテナは消える（残らない）。実行中のコンテナを外から消すと、待っていた要求は
+`browser session ended` の JSON-RPC エラーで返り、そのセッションへの次の要求は 404。
+
+**まだ確かめていないこと。**Google でログインした実クライアント（ChatGPT など）からの接続。sigbit を通した SSE の流れ方
+（手元の curl は gateway に直接）。`roots/list` などサーバーからの要求を返すクライアント。
+
 ## 任意: 常駐ブラウザに相乗りする（profile `shared`）
 
 ```bash
@@ -294,10 +367,14 @@ Chrome 版と Debian の chromium 版（同じ 156.0.8078.47）で結果は同�
   CMD は「自分で Chrome を起こす」既定の引数。
 - `entrypoint.sh`: 引数を MCP に渡す。`CDP_PORT` があれば Chrome にポートを足し、`cdp-forward.js` を起こす。
 - `cdp-forward.js`: コンテナの外向き IP から 127.0.0.1 の CDP への素通し（node の `net` のみ）。
-- `compose.yml`: `mcp`（既定。接続ごとに起こす）、`chrome`（profile `shared`。常駐、CDP を
-  127.0.0.1:9223 に公開）、`mcp-shared`（profile `shared`。常駐に相乗り）
+- `gateway/`: `gateway.js`（MCP の Streamable HTTP ⇄ セッションごとの `docker run -i --rm`。依存なし）と、その
+  `Dockerfile`（node + 公式 `docker:29-cli` の静的バイナリ）
+- `compose.yml`: `mcp`（既定。接続ごとに起こす）、`gateway`（profile `http`。HTTP の入口）、`chrome`（profile `shared`。
+  常駐、CDP を 127.0.0.1:9223 に公開）、`mcp-shared`（profile `shared`。常駐に相乗り）
 - `.env`: `CDP_PORT`（常駐の CDP ポート）。版を固定したいときだけ `CHROME_VERSION` と
-  `MCP_VERSION` を足す（既定は空＝最新）
+  `MCP_VERSION` を足す（既定は空＝最新）。gateway を使うなら `CHROME_AGENT_MCP_TOKEN` と `DOCKER_GID`（`.env.example`）。
+  変数名の頭が `CHROME_` なのは、compose がシェルの環境変数を `.env` より先に読むため（六世の箱のシェルには別の
+  `AGENT_MCP_TOKEN` があり、素の名前だと別の鍵が入った。2026-12-03 に踏んだ）
 
 ## 注意（実測で踏んだこと）
 

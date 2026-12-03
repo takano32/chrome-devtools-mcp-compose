@@ -7,6 +7,9 @@
 # 任意（profile "shared"）: `chrome`（常駐ブラウザ）と `mcp-shared`（それに相乗りする MCP）。
 #   ログイン状態を残したいときや、1本のブラウザを複数で共有したいとき用。相乗りの性質
 #   （相手のタブもクッキーも見える）は README の「常駐ブラウザに相乗りする」を読んでから。
+# 任意（profile "http"）: `gateway`（HTTP の MCP の入口）。MCP のセッションごとに、既定の `mcp` と
+#   同じコンテナを起こす。外に出すときは前に OAuth の入口を置く（README「HTTP で出す」）。
+#   `docker compose up -d gateway`（名指しすれば profile は自動で効く）。
 name: chrome-docker
 
 services:
@@ -134,3 +137,62 @@ services:
     depends_on:
       chrome:
         condition: service_healthy
+
+  # ---- 任意（profile http）: HTTP の MCP の入口 ----
+
+  # MCP の Streamable HTTP を受け、セッションごとに `docker run -i --rm chrome-docker:local` を起こして
+  # stdio でつなぐ（gateway/gateway.js）。待ち受けは 127.0.0.1:10703 だけ（前の mcp-auth-proxy が
+  # Google ログインを通した要求に AGENT_MCP_TOKEN の Bearer を付けて流す）。
+  # ⚠️ コンテナを起こすために /var/run/docker.sock を渡す＝このコンテナは箱の docker を握る。
+  # 起こすコマンドは固定で、クライアントの文字列は渡さない。ブラウザ（Chrome）は別のコンテナに居て、
+  # このコンテナにも docker.sock にも届かない。
+  gateway:
+    profiles: ["http"]
+    build:
+      context: ./gateway
+    image: chrome-docker-gateway:local
+    container_name: chrome-docker-gateway
+    restart: unless-stopped
+    init: true
+    # docker.sock は root:docker の 660。docker グループの番号は箱で決まる（`getent group docker`）ので .env で渡す
+    group_add:
+      - "${DOCKER_GID:-984}"
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-10703}:10703"
+    environment:
+      PORT: "10703"
+      HOST: 0.0.0.0
+      # 空だとゲートウェイが起動しない（鍵なしで開けない）。sigbit 側の PROXY_BEARER_TOKEN（~/opt/mcp-auth-proxy-docker の
+      # CHROME_AGENT_MCP_TOKEN）と同じ値にする。変数名に頭の CHROME_ を付けるのは、六世の箱のシェルに別の
+      # AGENT_MCP_TOKEN があり、compose はシェルの環境変数を .env より先に読むため（ぶつかると別の鍵が入る）
+      AGENT_MCP_TOKEN: ${CHROME_AGENT_MCP_TOKEN:-}
+      MCP_IMAGE: chrome-docker:local
+      MAX_SESSIONS: ${GATEWAY_MAX_SESSIONS:-4}
+      SESSION_IDLE_MS: ${GATEWAY_SESSION_IDLE_MS:-1800000}
+      CONTAINER_MEMORY: ${GATEWAY_CONTAINER_MEMORY:-2g}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 256m
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://127.0.0.1:10703/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
