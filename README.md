@@ -7,8 +7,8 @@ headless Google Chrome を1つのイメージに入れたもの。
 ポートは開かず、相手のボットからは見えない。抜けるとコンテナごと消える。
 2つのボット（Hermes と nilkani06）が同じ箱に同居しても、互いのタブもクッキーも見えない。
 
-MCP を HTTP で出す入口（compose の profile `http` の `gateway`。下の「HTTP で出す」）もある。MCP のセッション1本ごとに
-同じコンテナを1つ起こすので、分離の性質は既定と同じ。
+MCP を HTTP で出す入口（compose の profile `http` の `gateway`。下の「HTTP で出す」）もある。こちらは**ログインした人ごとに**
+同じコンテナを1つ起こし、その人の MCP セッションで共有する（人と人は分かれ、同じ人のセッション同士は同じブラウザを見る）。
 
 1本のブラウザを常駐させて複数の MCP で相乗りする形も残してある（compose の profile `shared`）。
 ログイン状態を残したいときや、1本を共有したいとき用。相乗りの性質（相手のタブもクッキーも
@@ -212,64 +212,83 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 
 ```
 外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-docker の chrome）
-  ──127.0.0.1:10703──> gateway（このリポ） ──セッションごとに──> docker run -i --rm chrome-docker:local（Chrome 1本）
+  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-docker:local（Chrome 1本、その人の全セッションで共有）
 ```
 
-**セッション = コンテナ1つ = Chrome 1本。**`initialize` を受けるたびに `docker run -i --rm --init --memory 2g
---pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-docker:local ...` を1つ起こし、
-その stdin/stdout に JSON-RPC を流す。`DELETE`、アイドル（30 分）、子の死、gateway の終了のどれかで
-`docker rm -f` して消す。CDP のポートは開かない（pipe）。
+**人 = Chrome 1つ。MCP セッションは軽い札。**
+- 人の鍵は、sigbit が確かめて付ける `X-Forwarded-Email`（無ければ `default` の1つ）。
+- 札（MCP セッション）は `initialize` のたびに作る ID だけの軽いもの。コンテナは起こさない。`DELETE` か 6 時間の無使用で消え、
+  64 を超えたら古いものから捨てる。持ち主の鍵が違う札は 404。
+- バックエンド（コンテナ + chrome-devtools-mcp）は人ごとに1つ。最初に必要になったとき `docker run -i --rm --init --memory 2g
+  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-docker:local ...` で起こし、gateway が自分で `initialize` を
+  1回だけ済ませる。クライアントの `initialize` はこのキャッシュ（`serverInfo`、`capabilities`、版）で答え、バックエンドには流さない
+  （止まっているあいだの `initialize` だけでは Chrome を起こさない）。
+- クライアントの要求は JSON-RPC の id と progressToken を振り直して同じバックエンドに流し、返事を元の HTTP 要求へ戻す。
+  別のセッションが同じ id（SDK は 0 始まりで皆かぶる）を使っても混ざらない。`notifications/initialized` などのクライアントの通知は
+  バックエンドへ流さない（初期化は済んでいる）。`notifications/cancelled` だけは行き先の呼び出しに伝え、その HTTP 応答は返事なしで閉じる。
+- 呼び出しが 30 分（`GATEWAY_BACKEND_IDLE_MS`）無いと Chrome のコンテナを止める。次の呼び出しで起こし直す（開いていたタブは消える）。
+  1回の呼び出しは 10 分（`GATEWAY_CALL_TIMEOUT_MS`）を超えるとエラーで返し、取り消しを伝える。
+
+なぜこの形か: ChatGPT のコネクタはツールを呼ぶたびに新しい MCP セッション（`initialize`）を開いて、`DELETE` しない
+（[報告](https://community.openai.com/t/connector-tool-calls-generating-fresh-mcp-session-each-invocation/1364975)。
+2026-12-03 に実際に4本が30秒で開いた）。セッションごとに Chrome を起こすと、1回目の navigate と2回目の list_pages が別のブラウザを見て、
+上限にも当たった。
 
 ```bash
 cp .env.example .env && chmod 600 .env     # CHROME_AGENT_MCP_TOKEN と DOCKER_GID を入れる
 docker compose up -d gateway               # profile http は名指しで自動で効く。イメージも作る
-curl -s 127.0.0.1:10703/healthz            # {"ok":true,"sessions":0}
-docker logs -f chrome-docker-gateway       # JSON の行（セッションの開閉、メソッド名だけ。本文は出さない）
-docker compose build gateway && docker compose up -d gateway   # gateway.js を直したら
+curl -s 127.0.0.1:10703/healthz            # {"ok":true,"sessions":0,"backends":0,"inflight":0}
+docker logs -f chrome-docker-gateway       # JSON の行（バックエンドの起動・停止、札の開閉、メソッド名だけ。本文は出さない）
+docker compose build gateway && docker compose up -d gateway   # gateway.js を直したら（起こし直しで Chrome も消える）
 ```
 
-**分かれるもの（セッション同士）。**タブ、クッキー、localStorage、キャッシュ、プロファイル、ネットワークの名前空間、
-メモリの天井（コンテナごとに 2GB）、プロセス（pids）。別のセッションの Chrome に CDP で繋ぐ口は無い。
-2026-12-03 に公式の MCP SDK のクライアントを2本繋いで確かめた：A が `example.com` で
-`document.cookie` と `localStorage` に書いても、B の `example.com` では `""` と `null`。B の `list_pages` に A のタブは出ない。
-`docker ps` にはセッションの数だけコンテナが並び（`chrome-docker-gw-<セッション ID の頭8字>-<連番>`）、A の
-`DELETE` で A のコンテナだけが消え、B は動き続けた。
+**分かれるもの。**人と人の間（別のメールアドレス）: タブ、クッキー、localStorage、キャッシュ、プロファイル、ネットワークの
+名前空間、メモリの天井（コンテナごとに 2GB）、プロセス。**共有されるもの。**同じ人のセッション同士は、同じ Chrome を見る
+（タブもクッキーも見え合い、`close_page` や `performance_start_trace` も同じブラウザに効く。ChatGPT の「呼び出しごとに新しいセッション」が
+前の呼び出しの結果を使えるのはこのため）。ただし、**同じ人が2つの会話から同時に使うと、互いのタブが見えて、操作がぶつかる**
+（chrome-devtools-mcp は呼び出しを1つずつ処理するので、重い呼び出しは後ろを塞ぐ）。全員で共有: イメージ（Chrome の版）、箱のカーネル、
+docker0 ブリッジと外向きの IP、`gateway` のプロセス。
 
-**共有されるもの。**同じイメージ（Chrome の版）、箱のカーネル、ホストの docker0 ブリッジと外向きの経路（出口の IP は同じ）。
-`gateway` 自体は1つで、全セッションの JSON-RPC がここを通る。
-
-**制限。**同時のセッションは既定 4（超えた `initialize` は 503 と `Retry-After: 30`）、アイドル 30 分、
-メモリは1セッション 2g。`.env` の `GATEWAY_MAX_SESSIONS`、`GATEWAY_SESSION_IDLE_MS`、`GATEWAY_CONTAINER_MEMORY`
-で変える（箱の空きメモリは 11.9GB で、1セッションは3ページで 360MB 前後）。
+**制限（既定）。**札 64、Chrome のコンテナ（人）4、札の無使用 6 時間、Chrome の無呼び出し 30 分、呼び出し 10 分、メモリ 2g。
+`.env` の `GATEWAY_*` で変える（`.env.example`）。箱の空きメモリは 11.9GB で、1つの Chrome はページ 3 枚で 360MB 前後。
 
 **認証と守り。**
 - `Authorization: Bearer <CHROME_AGENT_MCP_TOKEN>` が合わない要求は 401。トークンが空だと gateway は起動しない。
   sigbit の `PROXY_BEARER_TOKEN` と同じ値にする。sigbit が Google ログインを通した要求にだけ付ける。
-- sigbit が付ける `X-Forwarded-Email` は、セッションを開いた人としてログにだけ残す（判定には使わない）。
-- ⚠️ **gateway は `/var/run/docker.sock` を握る**（セッションごとにコンテナを起こすため）＝箱の docker の root と同じ権限。
+- ⚠️ **gateway は `/var/run/docker.sock` を握る**（人ごとにコンテナを起こすため）＝箱の docker の root と同じ権限。
   起こすコマンドは固定で、クライアントの文字列は渡さない。依存は node の標準ライブラリと docker の CLI だけ
   （supergateway のような npm の木は入れていない）。ブラウザ（Chrome）は別のコンテナに居るので、gateway にも docker.sock にも届かない。
   gateway 自身は非 root、`read_only`、`cap_drop: ALL`、`no-new-privileges`。待ち受けは 127.0.0.1 だけ。
-- 各セッションの MCP に `--no-file-navigations`（file: への遷移を止める）と、`--blockedUrlPattern` でクラウドのメタデータ
+- 各 Chrome の MCP に `--no-file-navigations`（file: への遷移を止める）と、`--blockedUrlPattern` でクラウドのメタデータ
   （`169.254.169.254`）と docker0 のゲートウェイ（`172.17.0.1`）への遷移・リクエストを止めてある
   （`MCP_ARGS` で差し替えられる）。2026-12-03 に `new_page` で試して、どちらも
   `Navigation to ... is blocked by blocklist/allowlist rules` で止まった。**ホスト名での指定には効かない**
   （その IP に向く DNS 名を踏まれると通る）。確実に止めるなら箱の `DOCKER-USER` で container から出る通信を落とす（未設定）。
-- 本文の大きさは 4MiB まで。
+- 本文の大きさは 4MiB まで。ログに本文は出さない（メソッド名だけ）。メールアドレスは `backend_start` と `session_open` の行に残る。
 
 **MCP の仕様との対応。**POST は SSE（`Accept` に `text/event-stream` があるとき。既定）か JSON（`application/json` だけのとき）で
 返す。通知と、サーバーからの要求への返事は 202。`GET` は 405（サーバーから勝手に流す通知は出さない。仕様は 405 を許す）。
-`DELETE` でセッションを閉じる。知らないセッション ID は 404（クライアントは再 `initialize` する）。
-chrome-devtools-mcp の `new_page` などが返す大きな応答（スクリーンショット、base64 で約 200KB）も通る。
-SSE には 15 秒ごとに `: keepalive` を流す。
+`DELETE` で札を消す。知らない・持ち主の違うセッション ID は 404（クライアントは再 `initialize` する）。`ping` は gateway が答える。
+バックエンドからの要求（roots/list など）は断る（バックエンドにはクライアントの能力を空で名乗っている）。
+クライアントには、要求した版が既知（2024-11-05、2025-03-26、2025-06-18）でバックエンドの版以下ならその版を、そうでなければバックエンドの版を返す。
+大きな応答（スクリーンショット、base64 で約 200KB）も通る。SSE には 15 秒ごとに `: keepalive` を流す。
 
-**実測（2026-12-03）。**`initialize` まで 0.75 秒、最初の `new_page` まで 1.8 秒（コンテナと Chrome の起動込み）。
-1セッション（ページ3枚）のメモリは約 360MB、gateway は 23MB。外から `kill -9` で gateway を落としても、
-stdin が閉じるので Chrome のコンテナは消える（残らない）。実行中のコンテナを外から消すと、待っていた要求は
-`browser session ended` の JSON-RPC エラーで返り、そのセッションへの次の要求は 404。
+**実測（2026-12-03）。**公式の MCP SDK のクライアントで、ChatGPT と同じ「呼び出しごとに新しいセッションを開いて、`DELETE` せず放す」を真似た:
+セッション A で `navigate_page`（Google の検索ページ）、新しいセッション B の `list_pages` に A の開いたページが出て、
+新しいセッション C の `take_snapshot` も通った。10 本を一気に開いても断られず（以前は4本で `session_refused`）、
+返事も混ざらなかった（`tools/list` と `list_pages` を各セッションで並べて撃って全部一致）。コンテナは人の数（1 または 2）のまま。
+別のメールアドレスは別のコンテナで、最初の人のページは見えず、最初の人の札を別の人が使うと 404。
+アイドル停止（試験用に 8 秒）で Chrome が止まり、止まっているあいだの `initialize` では起こさず、次の呼び出しで起こし直して、
+前のタブは消えていた。呼び出し上限（試験用に 4 秒）を超える 10 秒のスクリプトは 4.9 秒でエラーに、クライアントの取り消しは 0.7 秒で閉じ、
+どちらも道筋が残らず（`/healthz` の `inflight` が 0）、そのあとも同じ Chrome が使えた。札の上限（試験用に 5）では最古が 404 になった。
+`initialize` まで 0.75 秒、最初の `new_page` まで 1.8 秒（コンテナと Chrome の起動込み）。gateway のメモリは 23MB。
+外から `kill -9` で gateway を落としても、stdin が閉じるので Chrome のコンテナは消える。
+
+⚠️ **Google の検索ページは、この箱の IP から開くと「sorry」（bot 確認）に飛ばされる**（`/sorry/index?continue=...`）。
+gateway の不具合ではなく、データセンターの IP への Google の応答。検索なら別のサイトを使う。
 
 **まだ確かめていないこと。**Google でログインした実クライアント（ChatGPT など）からの接続。sigbit を通した SSE の流れ方
-（手元の curl は gateway に直接）。`roots/list` などサーバーからの要求を返すクライアント。
+（手元の curl と SDK は gateway に直接）。`roots/list` などサーバーからの要求を返すクライアント。
 
 ## 任意: 常駐ブラウザに相乗りする（profile `shared`）
 
@@ -367,7 +386,7 @@ Chrome 版と Debian の chromium 版（同じ 156.0.8078.47）で結果は同�
   CMD は「自分で Chrome を起こす」既定の引数。
 - `entrypoint.sh`: 引数を MCP に渡す。`CDP_PORT` があれば Chrome にポートを足し、`cdp-forward.js` を起こす。
 - `cdp-forward.js`: コンテナの外向き IP から 127.0.0.1 の CDP への素通し（node の `net` のみ）。
-- `gateway/`: `gateway.js`（MCP の Streamable HTTP ⇄ セッションごとの `docker run -i --rm`。依存なし）と、その
+- `gateway/`: `gateway.js`（MCP の Streamable HTTP ⇄ 人ごとの `docker run -i --rm`。依存なし）と、その
   `Dockerfile`（node + 公式 `docker:29-cli` の静的バイナリ）
 - `compose.yml`: `mcp`（既定。接続ごとに起こす）、`gateway`（profile `http`。HTTP の入口）、`chrome`（profile `shared`。
   常駐、CDP を 127.0.0.1:9223 に公開）、`mcp-shared`（profile `shared`。常駐に相乗り）

@@ -7,8 +7,8 @@
 # 任意（profile "shared"）: `chrome`（常駐ブラウザ）と `mcp-shared`（それに相乗りする MCP）。
 #   ログイン状態を残したいときや、1本のブラウザを複数で共有したいとき用。相乗りの性質
 #   （相手のタブもクッキーも見える）は README の「常駐ブラウザに相乗りする」を読んでから。
-# 任意（profile "http"）: `gateway`（HTTP の MCP の入口）。MCP のセッションごとに、既定の `mcp` と
-#   同じコンテナを起こす。外に出すときは前に OAuth の入口を置く（README「HTTP で出す」）。
+# 任意（profile "http"）: `gateway`（HTTP の MCP の入口）。ログインした人ごとに、既定の `mcp` と
+#   同じコンテナを1つ起こし、その人の MCP セッションで共有する。外に出すときは前に OAuth の入口を置く（README「HTTP で出す」）。
 #   `docker compose up -d gateway`（名指しすれば profile は自動で効く）。
 name: chrome-docker
 
@@ -140,8 +140,8 @@ services:
 
   # ---- 任意（profile http）: HTTP の MCP の入口 ----
 
-  # MCP の Streamable HTTP を受け、セッションごとに `docker run -i --rm chrome-docker:local` を起こして
-  # stdio でつなぐ（gateway/gateway.js）。待ち受けは 127.0.0.1:10703 だけ（前の mcp-auth-proxy が
+  # MCP の Streamable HTTP を受け、ログインした人ごとに `docker run -i --rm chrome-docker:local` を1つ起こして
+  # stdio でつなぐ（gateway/gateway.js）。その人の MCP セッションは全部そのコンテナ（Chrome 1本）を共有する。待ち受けは 127.0.0.1:10703 だけ（前の mcp-auth-proxy が
   # Google ログインを通した要求に AGENT_MCP_TOKEN の Bearer を付けて流す）。
   # ⚠️ コンテナを起こすために /var/run/docker.sock を渡す＝このコンテナは箱の docker を握る。
   # 起こすコマンドは固定で、クライアントの文字列は渡さない。ブラウザ（Chrome）は別のコンテナに居て、
@@ -167,8 +167,13 @@ services:
       # AGENT_MCP_TOKEN があり、compose はシェルの環境変数を .env より先に読むため（ぶつかると別の鍵が入る）
       AGENT_MCP_TOKEN: ${CHROME_AGENT_MCP_TOKEN:-}
       MCP_IMAGE: chrome-docker:local
-      MAX_SESSIONS: ${GATEWAY_MAX_SESSIONS:-4}
-      SESSION_IDLE_MS: ${GATEWAY_SESSION_IDLE_MS:-1800000}
+      # MCP セッションは軽い札（上限 64、超えたら古いものから捨てる）。Chrome のコンテナは人（メールアドレス）ごとに1つで、
+      # その人の全セッションが共有する。BACKEND_IDLE_MS だけ呼び出しが無いと Chrome を止める（次の呼び出しで起こし直す）
+      MAX_SESSIONS: ${GATEWAY_MAX_SESSIONS:-64}
+      MAX_BACKENDS: ${GATEWAY_MAX_BACKENDS:-4}
+      SESSION_TTL_MS: ${GATEWAY_SESSION_TTL_MS:-21600000}
+      BACKEND_IDLE_MS: ${GATEWAY_BACKEND_IDLE_MS:-1800000}
+      CALL_TIMEOUT_MS: ${GATEWAY_CALL_TIMEOUT_MS:-600000}
       CONTAINER_MEMORY: ${GATEWAY_CONTAINER_MEMORY:-2g}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
