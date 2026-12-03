@@ -169,8 +169,8 @@ services:
       MCP_IMAGE: chrome-docker:local
       # MCP セッションは軽い札（上限 64、超えたら古いものから捨てる）。Chrome のコンテナは人（メールアドレス）ごとに1つで、
       # その人の全セッションが共有する。BACKEND_IDLE_MS だけ呼び出しが無いと Chrome を止める（次の呼び出しで起こし直す）
-      MAX_SESSIONS: ${GATEWAY_MAX_SESSIONS:-64}
-      MAX_BACKENDS: ${GATEWAY_MAX_BACKENDS:-4}
+      MAX_SESSIONS: ${GATEWAY_MAX_SESSIONS:-0}
+      MAX_BACKENDS: ${GATEWAY_MAX_BACKENDS:-0}
       SESSION_TTL_MS: ${GATEWAY_SESSION_TTL_MS:-21600000}
       BACKEND_IDLE_MS: ${GATEWAY_BACKEND_IDLE_MS:-1800000}
       CALL_TIMEOUT_MS: ${GATEWAY_CALL_TIMEOUT_MS:-600000}

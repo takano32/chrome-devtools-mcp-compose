@@ -44,8 +44,8 @@ const cfg = {
   host: process.env.HOST || '0.0.0.0',
   token: process.env.AGENT_MCP_TOKEN || '',
   image: process.env.MCP_IMAGE || 'chrome-docker:local',
-  maxSessions: int(process.env.MAX_SESSIONS, 64), // 軽い札の上限。超えたら一番古いものから捨てる
-  maxBackends: int(process.env.MAX_BACKENDS, 4), // Chrome のコンテナ（人）の同時数
+  maxSessions: int(process.env.MAX_SESSIONS, 0), // 軽い札の上限（0 は上限なし）。超えたら一番古いものから捨てる。札は無使用の期限で消える
+  maxBackends: int(process.env.MAX_BACKENDS, 0), // Chrome のコンテナ（人）の同時数の上限（0 は上限なし。入れる人は認証で絞ってある）
   sessionTtlMs: int(process.env.SESSION_TTL_MS, 6 * 60 * 60 * 1000), // 札が使われないまま残る時間
   backendIdleMs: int(process.env.BACKEND_IDLE_MS, 30 * 60 * 1000), // 呼び出しが無いまま Chrome を止めるまで
   callTimeoutMs: int(process.env.CALL_TIMEOUT_MS, 10 * 60 * 1000), // 1回の呼び出しの上限（超えたらエラーで返す）
@@ -150,7 +150,7 @@ class Post {
 const sessions = new Map();
 
 function newSession(key, email) {
-  while (sessions.size >= cfg.maxSessions) {
+  while (cfg.maxSessions > 0 && sessions.size >= cfg.maxSessions) {
     let oldest = null;
     for (const s of sessions.values()) if (!oldest || s.lastActive < oldest.lastActive) oldest = s;
     sessions.delete(oldest.id);
@@ -343,7 +343,7 @@ class HttpError extends Error {
 async function getBackend(key, email) {
   let b = backends.get(key);
   if (!b || b.closed) {
-    if (backends.size >= cfg.maxBackends) {
+    if (cfg.maxBackends > 0 && backends.size >= cfg.maxBackends) {
       log('backend_refused', { backends: backends.size, max: cfg.maxBackends });
       throw new HttpError(503, -32000, `Too many browser backends (max ${cfg.maxBackends}); try again later`, { 'Retry-After': '30' });
     }

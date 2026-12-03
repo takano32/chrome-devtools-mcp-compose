@@ -217,8 +217,8 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 
 **人 = Chrome 1つ。MCP セッションは軽い札。**
 - 人の鍵は、sigbit が確かめて付ける `X-Forwarded-Email`（無ければ `default` の1つ）。
-- 札（MCP セッション）は `initialize` のたびに作る ID だけの軽いもの。コンテナは起こさない。`DELETE` か 6 時間の無使用で消え、
-  64 を超えたら古いものから捨てる。持ち主の鍵が違う札は 404。
+- 札（MCP セッション）は `initialize` のたびに作る ID だけの軽いもの。コンテナは起こさない。`DELETE` か 6 時間の無使用で消える
+  （数の上限は既定で無し。`GATEWAY_MAX_SESSIONS` を付けると、超えたら古いものから捨てる）。持ち主の鍵が違う札は 404。
 - バックエンド（コンテナ + chrome-devtools-mcp）は人ごとに1つ。最初に必要になったとき `docker run -i --rm --init --memory 2g
   --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-docker:local ...` で起こし、gateway が自分で `initialize` を
   1回だけ済ませる。クライアントの `initialize` はこのキャッシュ（`serverInfo`、`capabilities`、版）で答え、バックエンドには流さない
@@ -249,7 +249,7 @@ docker compose build gateway && docker compose up -d gateway   # gateway.js を�
 （chrome-devtools-mcp は呼び出しを1つずつ処理するので、重い呼び出しは後ろを塞ぐ）。全員で共有: イメージ（Chrome の版）、箱のカーネル、
 docker0 ブリッジと外向きの IP、`gateway` のプロセス。
 
-**制限（既定）。**札 64、Chrome のコンテナ（人）4、札の無使用 6 時間、Chrome の無呼び出し 30 分、呼び出し 10 分、メモリ 2g。
+**制限（既定）。**札と Chrome のコンテナ（人）の数は上限なし（入れる人は認証で絞ってある）。札の無使用 6 時間、Chrome の無呼び出し 30 分、呼び出し 10 分、メモリ 2g。数の上限を外しても、メモリ上限と無呼び出しでの停止は箱のメモリを守るために残す。
 `.env` の `GATEWAY_*` で変える（`.env.example`）。箱の空きメモリは 11.9GB で、1つの Chrome はページ 3 枚で 360MB 前後。
 
 **認証と守り。**
