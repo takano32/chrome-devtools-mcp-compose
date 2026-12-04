@@ -20,7 +20,7 @@ services:
         # どちらも空なら最新。固定したいときだけ .env に書く（Dockerfile 参照）
         MCP_VERSION: ${MCP_VERSION:-}
         CHROME_VERSION: ${CHROME_VERSION:-}
-    image: chrome-docker:local
+    image: chrome-compose:local
     stdin_open: true
     # PID 1 を docker-init にして、孤児の回収と SIGTERM の配達を任せる
     init: true
@@ -45,7 +45,7 @@ services:
 
   chrome:
     profiles: ["shared"]
-    image: chrome-docker:local
+    image: chrome-compose:local
     container_name: chrome-docker
     restart: unless-stopped
     # PID 1 を Chrome にしない。PID 1 は孤児になった子プロセスを回収する役を負うが
@@ -117,7 +117,7 @@ services:
   # 常駐の chrome に相乗りする MCP（`docker compose --profile shared run --rm -T mcp-shared`）
   mcp-shared:
     profiles: ["shared"]
-    image: chrome-docker:local
+    image: chrome-compose:local
     stdin_open: true
     # chrome は host network に居るので、compose のネットワークからは `chrome` の名前で
     # 引けない。さらに Chrome は Host ヘッダが IP か localhost でないと 500 を返す
@@ -140,7 +140,7 @@ services:
 
   # ---- 任意（profile http）: HTTP の MCP の入口 ----
 
-  # MCP の Streamable HTTP を受け、ログインした人ごとに `docker run -i --rm chrome-docker:local` を1つ起こして
+  # MCP の Streamable HTTP を受け、ログインした人ごとに `docker run -i --rm chrome-compose:local` を1つ起こして
   # stdio でつなぐ（gateway/gateway.js）。その人の MCP セッションは全部そのコンテナ（Chrome 1本）を共有する。待ち受けは 127.0.0.1:10703 だけ（前の mcp-auth-proxy が
   # Google ログインを通した要求に AGENT_MCP_TOKEN の Bearer を付けて流す）。
   # ⚠️ コンテナを起こすために /var/run/docker.sock を渡す＝このコンテナは箱の docker を握る。
@@ -150,7 +150,7 @@ services:
     profiles: ["http"]
     build:
       context: ./gateway
-    image: chrome-docker-gateway:local
+    image: chrome-compose-gateway:local
     container_name: chrome-docker-gateway
     restart: unless-stopped
     init: true
@@ -162,11 +162,11 @@ services:
     environment:
       PORT: "10703"
       HOST: 0.0.0.0
-      # 空だとゲートウェイが起動しない（鍵なしで開けない）。sigbit 側の PROXY_BEARER_TOKEN（~/opt/mcp-auth-proxy-docker の
+      # 空だとゲートウェイが起動しない（鍵なしで開けない）。sigbit 側の PROXY_BEARER_TOKEN（~/opt/mcp-auth-proxy-compose の
       # CHROME_AGENT_MCP_TOKEN）と同じ値にする。変数名に頭の CHROME_ を付けるのは、六世の箱のシェルに別の
       # AGENT_MCP_TOKEN があり、compose はシェルの環境変数を .env より先に読むため（ぶつかると別の鍵が入る）
       AGENT_MCP_TOKEN: ${CHROME_AGENT_MCP_TOKEN:-}
-      MCP_IMAGE: chrome-docker:local
+      MCP_IMAGE: chrome-compose:local
       # MCP セッションは軽い札（上限 64、超えたら古いものから捨てる）。Chrome のコンテナは人（メールアドレス）ごとに1つで、
       # その人の全セッションが共有する。BACKEND_IDLE_MS だけ呼び出しが無いと Chrome を止める（次の呼び出しで起こし直す）
       MAX_SESSIONS: ${GATEWAY_MAX_SESSIONS:-0}

@@ -16,7 +16,7 @@ ADD --chmod=644 https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyri
 # compose / .env の CHROME_VERSION に `156.0.8078.47-1` の形で渡す。
 # ⚠️ Google のリポジトリも最新版しか置かないので、固定した版が次の更新で消えるとビルドが
 # 止まる（止まるのは意図＝版を上げる判断を人がする）。
-# 入っている版は `docker run --rm --entrypoint /opt/google/chrome/chrome chrome-docker:local --version`。
+# 入っている版は `docker run --rm --entrypoint /opt/google/chrome/chrome chrome-compose:local --version`。
 ARG CHROME_VERSION=
 
 # 1. ca-certificates: Google のリポジトリは https なので先に Debian のミラー（http）から入れる

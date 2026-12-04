@@ -1,4 +1,4 @@
-# chrome-docker
+# chrome-compose
 
 [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) と、それが起こす
 headless Google Chrome を1つのイメージに入れたもの。
@@ -27,10 +27,10 @@ Chrome は Google の apt リポジトリの `google-chrome-stable`（arm64 版�
 ## ビルドと版
 
 ```bash
-cd ~/opt/chrome-docker
-docker compose build                    # chrome-docker:local を作る
-docker run --rm --entrypoint /opt/google/chrome/chrome chrome-docker:local --version   # Chrome の版
-docker run --rm chrome-docker:local --version                                          # MCP の版
+cd ~/opt/chrome-compose
+docker compose build                    # chrome-compose:local を作る
+docker run --rm --entrypoint /opt/google/chrome/chrome chrome-compose:local --version   # Chrome の版
+docker run --rm chrome-compose:local --version                                          # MCP の版
 ```
 
 版は固定しない。Chrome は Google のリポジトリの stable、chrome-devtools-mcp は npm の latest が入る。
@@ -55,7 +55,7 @@ MCP がコンテナの中で `/opt/google/chrome/chrome` を起こして pipe �
 ```bash
 docker run -i --rm --init --memory 2g \
   -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-docker.owner=hermes \
-  chrome-docker:local
+  chrome-compose:local
 ```
 
 - `--init`: PID 1 を docker-init にして、孤児の回収と SIGTERM の配達を任せる。
@@ -74,7 +74,7 @@ hermes mcp add chrome-devtools \
   --command docker \
   --args run -i --rm --init --memory 2g \
          -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-docker.owner=hermes \
-         chrome-docker:local
+         chrome-compose:local
 ```
 
 nilkani06 の登録例（`~/.claude.json` の `projects["/home/takano32/nilkani06"].mcpServers`）:
@@ -85,7 +85,7 @@ nilkani06 の登録例（`~/.claude.json` の `projects["/home/takano32/nilkani0
   "command": "docker",
   "args": ["run", "-i", "--rm", "--init", "--memory", "2g",
            "-e", "CDP_PORT=9222", "-p", "127.0.0.1::9222", "--label", "chrome-docker.owner=nilkani06",
-           "chrome-docker:local"]
+           "chrome-compose:local"]
 }
 ```
 
@@ -149,9 +149,9 @@ MCP ごと立たない。複数のセッションを持つ側（nilkani06）に�
 
 1. `docker compose build` でイメージを作る（済）。常駐の試験は 9223 のままで、9222 には触らない。
 2. `~/.claude.json` の local 登録を上の JSON に書き換える（`command` を `docker`、`args` を
-   `run -i --rm --init --memory 2g chrome-docker:local`）。
+   `run -i --rm --init --memory 2g chrome-compose:local`）。
 3. `/quit` で立ち上げ直し、`claude mcp list` で `✔ Connected` を見る。
-4. 使ってみて `docker ps --filter ancestor=chrome-docker:local` にセッション分のコンテナが出ること、
+4. 使ってみて `docker ps --filter ancestor=chrome-compose:local` にセッション分のコンテナが出ること、
    セッションが終わると消えることを見る。
 
 閉じ方は2段ある。セッションの終わりは何もしなくてよい。MCP は stdin が閉じると自分で Chrome を
@@ -211,8 +211,8 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 `gateway/gateway.js`（依存なしの node。MCP の Streamable HTTP を受けて stdio に変える）。
 
 ```
-外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-docker の chrome）
-  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-docker:local（Chrome 1本、その人の全セッションで共有）
+外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-compose の chrome）
+  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-compose:local（Chrome 1本、その人の全セッションで共有）
 ```
 
 **人 = Chrome 1つ。MCP セッションは軽い札。**
@@ -220,7 +220,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 - 札（MCP セッション）は `initialize` のたびに作る ID だけの軽いもの。コンテナは起こさない。`DELETE` か 6 時間の無使用で消える
   （数の上限は既定で無し。`GATEWAY_MAX_SESSIONS` を付けると、超えたら古いものから捨てる）。持ち主の鍵が違う札は 404。
 - バックエンド（コンテナ + chrome-devtools-mcp）は人ごとに1つ。最初に必要になったとき `docker run -i --rm --init --memory 2g
-  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-docker:local ...` で起こし、gateway が自分で `initialize` を
+  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-compose:local ...` で起こし、gateway が自分で `initialize` を
   1回だけ済ませる。クライアントの `initialize` はこのキャッシュ（`serverInfo`、`capabilities`、版）で答え、バックエンドには流さない
   （止まっているあいだの `initialize` だけでは Chrome を起こさない）。
 - クライアントの要求は JSON-RPC の id と progressToken を振り直して同じバックエンドに流し、返事を元の HTTP 要求へ戻す。
@@ -302,7 +302,7 @@ docker compose --profile shared down               # 止める
 Hermes や nilkani06 から相乗りするときは、引数を全部渡して CMD を差し替える:
 
 ```bash
-docker run -i --rm --network host chrome-docker:local \
+docker run -i --rm --network host chrome-compose:local \
   --browserUrl http://127.0.0.1:9223 \
   --no-usage-statistics --no-performance-crux
 ```
