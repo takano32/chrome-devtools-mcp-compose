@@ -28,9 +28,9 @@ Chrome は Google の apt リポジトリの `google-chrome-stable`（arm64 版�
 
 ```bash
 cd ~/opt/chrome-devtools-mcp-compose
-docker compose build                    # chrome-devtools-mcp:local を作る
-docker run --rm --entrypoint /opt/google/chrome/chrome chrome-devtools-mcp:local --version   # Chrome の版
-docker run --rm chrome-devtools-mcp:local --version                                          # MCP の版
+docker compose build                    # chrome-devtools-mcp-compose:local を作る
+docker run --rm --entrypoint /opt/google/chrome/chrome chrome-devtools-mcp-compose:local --version   # Chrome の版
+docker run --rm chrome-devtools-mcp-compose:local --version                                          # MCP の版
 ```
 
 版は固定しない。Chrome は Google のリポジトリの stable、chrome-devtools-mcp は npm の latest が入る。
@@ -55,7 +55,7 @@ MCP がコンテナの中で `/opt/google/chrome/chrome` を起こして pipe �
 ```bash
 docker run -i --rm --init --memory 2g \
   -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-devtools-mcp.owner=hermes \
-  chrome-devtools-mcp:local
+  chrome-devtools-mcp-compose:local
 ```
 
 - `--init`: PID 1 を docker-init にして、孤児の回収と SIGTERM の配達を任せる。
@@ -74,7 +74,7 @@ hermes mcp add chrome-devtools \
   --command docker \
   --args run -i --rm --init --memory 2g \
          -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-devtools-mcp.owner=hermes \
-         chrome-devtools-mcp:local
+         chrome-devtools-mcp-compose:local
 ```
 
 nilkani06 の登録例（`~/.claude.json` の `projects["/home/takano32/nilkani06"].mcpServers`）:
@@ -85,7 +85,7 @@ nilkani06 の登録例（`~/.claude.json` の `projects["/home/takano32/nilkani0
   "command": "docker",
   "args": ["run", "-i", "--rm", "--init", "--memory", "2g",
            "-e", "CDP_PORT=9222", "-p", "127.0.0.1::9222", "--label", "chrome-devtools-mcp.owner=nilkani06",
-           "chrome-devtools-mcp:local"]
+           "chrome-devtools-mcp-compose:local"]
 }
 ```
 
@@ -149,9 +149,9 @@ MCP ごと立たない。複数のセッションを持つ側（nilkani06）に�
 
 1. `docker compose build` でイメージを作る（済）。常駐の試験は 9223 のままで、9222 には触らない。
 2. `~/.claude.json` の local 登録を上の JSON に書き換える（`command` を `docker`、`args` を
-   `run -i --rm --init --memory 2g chrome-devtools-mcp:local`）。
+   `run -i --rm --init --memory 2g chrome-devtools-mcp-compose:local`）。
 3. `/quit` で立ち上げ直し、`claude mcp list` で `✔ Connected` を見る。
-4. 使ってみて `docker ps --filter ancestor=chrome-devtools-mcp:local` にセッション分のコンテナが出ること、
+4. 使ってみて `docker ps --filter ancestor=chrome-devtools-mcp-compose:local` にセッション分のコンテナが出ること、
    セッションが終わると消えることを見る。
 
 閉じ方は2段ある。セッションの終わりは何もしなくてよい。MCP は stdin が閉じると自分で Chrome を
@@ -212,7 +212,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 
 ```
 外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-compose の chrome）
-  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-devtools-mcp:local（Chrome 1本、その人の全セッションで共有）
+  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-devtools-mcp-compose:local（Chrome 1本、その人の全セッションで共有）
 ```
 
 **人 = Chrome 1つ。MCP セッションは軽い札。**
@@ -220,7 +220,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 - 札（MCP セッション）は `initialize` のたびに作る ID だけの軽いもの。コンテナは起こさない。`DELETE` か 6 時間の無使用で消える
   （数の上限は既定で無し。`GATEWAY_MAX_SESSIONS` を付けると、超えたら古いものから捨てる）。持ち主の鍵が違う札は 404。
 - バックエンド（コンテナ + chrome-devtools-mcp）は人ごとに1つ。最初に必要になったとき `docker run -i --rm --init --memory 2g
-  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-devtools-mcp:local ...` で起こし、gateway が自分で `initialize` を
+  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-devtools-mcp-compose:local ...` で起こし、gateway が自分で `initialize` を
   1回だけ済ませる。クライアントの `initialize` はこのキャッシュ（`serverInfo`、`capabilities`、版）で答え、バックエンドには流さない
   （止まっているあいだの `initialize` だけでは Chrome を起こさない）。
 - クライアントの要求は JSON-RPC の id と progressToken を振り直して同じバックエンドに流し、返事を元の HTTP 要求へ戻す。
@@ -302,7 +302,7 @@ docker compose --profile shared down               # 止める
 Hermes や nilkani06 から相乗りするときは、引数を全部渡して CMD を差し替える:
 
 ```bash
-docker run -i --rm --network host chrome-devtools-mcp:local \
+docker run -i --rm --network host chrome-devtools-mcp-compose:local \
   --browserUrl http://127.0.0.1:9223 \
   --no-usage-statistics --no-performance-crux
 ```
@@ -380,6 +380,8 @@ Chrome 版と Debian の chromium 版（同じ 156.0.8078.47）で結果は同�
 
 ## 構成
 
+- イメージ: 名前はどちらもリポジトリの名前（`chrome-devtools-mcp-compose`）で、タグで分ける。本体（`Dockerfile`）が `:local`、
+  gateway（`gateway/Dockerfile`）が `:gateway`。役割や足した物を名前に入れると、増えるたびに名前が変わるため。
 - `Dockerfile`: `node:24-bookworm-slim` + Google Chrome（Google の apt リポジトリ。署名鍵は
   `/etc/apt/keyrings/google-chrome.asc` に置き `signed-by` でそのリポジトリにだけ使う）
   + `chrome-devtools-mcp`。実行ユーザーは `node`（uid 1000）。ENTRYPOINT は `entrypoint.sh`、

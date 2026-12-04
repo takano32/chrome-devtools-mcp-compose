@@ -1,5 +1,5 @@
 # HTTP ゲートウェイ（gateway.js）。MCP の Streamable HTTP を受け、セッションごとに
-# `docker run -i --rm chrome-devtools-mcp:local` を起こして stdio でつなぐ。依存は docker の CLI 1本だけ
+# `docker run -i --rm chrome-devtools-mcp-compose:local` を起こして stdio でつなぐ。依存は docker の CLI 1本だけ
 # （公式の docker:29-cli の静的バイナリを写す。箱の docker は 29.x）。
 # ベースは chrome-devtools-mcp-compose の本体と同じ node:24-bookworm-slim（層が共有される）。
 FROM node:24-bookworm-slim
