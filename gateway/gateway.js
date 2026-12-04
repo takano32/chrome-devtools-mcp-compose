@@ -1,9 +1,9 @@
-// chrome-compose の HTTP ゲートウェイ。MCP の Streamable HTTP（2025-03-26 / 2025-06-18）を受け、
+// chrome-devtools-mcp-compose の HTTP ゲートウェイ。MCP の Streamable HTTP（2025-03-26 / 2025-06-18）を受け、
 // ログインした人（認証の入口が付ける X-Forwarded-Email）ごとに Chrome のコンテナを1つ起こして、
 // その人の MCP セッションは全部その1つを共有する。
 //
 //   MCP セッション … 軽い札（ID と持ち主の鍵だけ）。initialize のたびに作り、DELETE か期限で消す。コンテナは起こさない。
-//   バックエンド   … 人（鍵）ごとに1つ。`docker run -i --rm chrome-compose:local` の stdio に chrome-devtools-mcp が1本。
+//   バックエンド   … 人（鍵）ごとに1つ。`docker run -i --rm chrome-devtools-mcp:local` の stdio に chrome-devtools-mcp が1本。
 //                    gateway が自分で1回だけ initialize し、以後は各セッションの initialize にキャッシュで答える。
 //                    各セッションの要求は JSON-RPC の id を振り直して同じバックエンドに流し、返事を元の HTTP 要求へ戻す。
 //
@@ -43,7 +43,7 @@ const cfg = {
   port: int(process.env.PORT, 10703),
   host: process.env.HOST || '0.0.0.0',
   token: process.env.AGENT_MCP_TOKEN || '',
-  image: process.env.MCP_IMAGE || 'chrome-compose:local',
+  image: process.env.MCP_IMAGE || 'chrome-devtools-mcp:local',
   maxSessions: int(process.env.MAX_SESSIONS, 0), // 軽い札の上限（0 は上限なし）。超えたら一番古いものから捨てる。札は無使用の期限で消える
   maxBackends: int(process.env.MAX_BACKENDS, 0), // Chrome のコンテナ（人）の同時数の上限（0 は上限なし。入れる人は認証で絞ってある）
   sessionTtlMs: int(process.env.SESSION_TTL_MS, 6 * 60 * 60 * 1000), // 札が使われないまま残る時間
@@ -55,7 +55,7 @@ const cfg = {
   maxBody: 4 * 1024 * 1024,
   keepaliveMs: 15000,
 };
-const LABEL = 'chrome-docker.owner=gateway';
+const LABEL = 'chrome-devtools-mcp.owner=gateway';
 // バックエンドに名乗る版。クライアントには、その人の要求した版（これ以下で既知のもの）を返す
 const BACKEND_PROTOCOL = '2025-06-18';
 const KNOWN_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18'];
@@ -172,7 +172,7 @@ class Backend {
   constructor(key, email) {
     this.key = key;
     this.seq = ++backendCounter;
-    this.name = `chrome-docker-gw-${hash8(key)}-${this.seq}`;
+    this.name = `chrome-devtools-mcp-gw-${hash8(key)}-${this.seq}`;
     this.routes = new Map(); // バックエンドの id -> { post, origId, session, bt, origToken, t }
     this.progress = new Map(); // バックエンドの progressToken -> route
     this.nextId = 1;
@@ -195,7 +195,7 @@ class Backend {
       '--cap-drop', 'ALL',
       '--security-opt', 'no-new-privileges',
       '--label', LABEL,
-      '--label', `chrome-docker.user=${hash8(key)}`,
+      '--label', `chrome-devtools-mcp.user=${hash8(key)}`,
       cfg.image,
       ...cfg.mcpArgs,
     ];
@@ -217,7 +217,7 @@ class Backend {
     this.initId = this.nextId++;
     this.write({
       jsonrpc: '2.0', id: this.initId, method: 'initialize',
-      params: { protocolVersion: BACKEND_PROTOCOL, capabilities: {}, clientInfo: { name: 'chrome-docker-gateway', version: '1' } },
+      params: { protocolVersion: BACKEND_PROTOCOL, capabilities: {}, clientInfo: { name: 'chrome-devtools-mcp-gateway', version: '1' } },
     });
   }
 

@@ -16,7 +16,7 @@ ADD --chmod=644 https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyri
 # compose / .env の CHROME_VERSION に `156.0.8078.47-1` の形で渡す。
 # ⚠️ Google のリポジトリも最新版しか置かないので、固定した版が次の更新で消えるとビルドが
 # 止まる（止まるのは意図＝版を上げる判断を人がする）。
-# 入っている版は `docker run --rm --entrypoint /opt/google/chrome/chrome chrome-compose:local --version`。
+# 入っている版は `docker run --rm --entrypoint /opt/google/chrome/chrome chrome-devtools-mcp:local --version`。
 ARG CHROME_VERSION=
 
 # 1. ca-certificates: Google のリポジトリは https なので先に Debian のミラー（http）から入れる
@@ -43,7 +43,7 @@ RUN npm install -g "chrome-devtools-mcp@${MCP_VERSION:-latest}" \
  && npm cache clean --force
 
 # 入口のスクリプトと、CDP をホストへ出すときの転送役（どちらも依存なし）
-COPY --chmod=755 entrypoint.sh /usr/local/bin/chrome-docker-entrypoint
+COPY --chmod=755 entrypoint.sh /usr/local/bin/chrome-devtools-mcp-entrypoint
 COPY --chmod=644 cdp-forward.js /usr/local/bin/cdp-forward.js
 
 # root では動かさない。--no-sandbox と root が重なると、レンダラが破られたときコンテナの
@@ -61,5 +61,5 @@ USER node
 #   --chromeArg=--js-flags=...       1ページが V8 ヒープを食い潰しても 512MB で止める
 #   --no-usage-statistics / --no-performance-crux  Google へ送らない
 # 常駐ブラウザに相乗りするときは、引数を全部渡して差し替える（compose の mcp-shared を参照）。
-ENTRYPOINT ["/usr/local/bin/chrome-docker-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/chrome-devtools-mcp-entrypoint"]
 CMD ["--headless", "--isolated", "--chromeArg=--no-sandbox", "--chromeArg=--js-flags=--max-old-space-size=512", "--no-usage-statistics", "--no-performance-crux"]

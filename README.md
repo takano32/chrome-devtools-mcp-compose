@@ -1,4 +1,4 @@
-# chrome-compose
+# chrome-devtools-mcp-compose
 
 [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) と、それが起こす
 headless Google Chrome を1つのイメージに入れたもの。
@@ -27,10 +27,10 @@ Chrome は Google の apt リポジトリの `google-chrome-stable`（arm64 版�
 ## ビルドと版
 
 ```bash
-cd ~/opt/chrome-compose
-docker compose build                    # chrome-compose:local を作る
-docker run --rm --entrypoint /opt/google/chrome/chrome chrome-compose:local --version   # Chrome の版
-docker run --rm chrome-compose:local --version                                          # MCP の版
+cd ~/opt/chrome-devtools-mcp-compose
+docker compose build                    # chrome-devtools-mcp:local を作る
+docker run --rm --entrypoint /opt/google/chrome/chrome chrome-devtools-mcp:local --version   # Chrome の版
+docker run --rm chrome-devtools-mcp:local --version                                          # MCP の版
 ```
 
 版は固定しない。Chrome は Google のリポジトリの stable、chrome-devtools-mcp は npm の latest が入る。
@@ -54,15 +54,15 @@ MCP がコンテナの中で `/opt/google/chrome/chrome` を起こして pipe �
 
 ```bash
 docker run -i --rm --init --memory 2g \
-  -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-docker.owner=hermes \
-  chrome-compose:local
+  -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-devtools-mcp.owner=hermes \
+  chrome-devtools-mcp:local
 ```
 
 - `--init`: PID 1 を docker-init にして、孤児の回収と SIGTERM の配達を任せる。
 - `--memory 2g`: コンテナ（MCP + Chrome 1本）の天井。1ページの V8 ヒープは CMD で 512MB に抑えてある。
 - `-e CDP_PORT=9222 -p 127.0.0.1::9222`: この接続の Chrome の CDP をホストから使う（下の「CDP を
   ホストから使う」）。要らなければ両方外す。外せばポートは何も開かない。
-- `--label chrome-docker.owner=<呼び出し元>`: 誰の接続かを後から見分けるため（名前は Docker が付ける）。
+- `--label chrome-devtools-mcp.owner=<呼び出し元>`: 誰の接続かを後から見分けるため（名前は Docker が付ける）。
 - `--shm-size` は要らない（MCP が Chrome に `--disable-dev-shm-usage` を渡す）。`--user` も要らない
   （イメージが `node` で動く）。
 - 足しても動くことを確かめたもの: `--cap-drop ALL --security-opt no-new-privileges --pids-limit 512`。
@@ -73,8 +73,8 @@ Hermes の登録例:
 hermes mcp add chrome-devtools \
   --command docker \
   --args run -i --rm --init --memory 2g \
-         -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-docker.owner=hermes \
-         chrome-compose:local
+         -e CDP_PORT=9222 -p 127.0.0.1::9222 --label chrome-devtools-mcp.owner=hermes \
+         chrome-devtools-mcp:local
 ```
 
 nilkani06 の登録例（`~/.claude.json` の `projects["/home/takano32/nilkani06"].mcpServers`）:
@@ -84,8 +84,8 @@ nilkani06 の登録例（`~/.claude.json` の `projects["/home/takano32/nilkani0
   "type": "stdio",
   "command": "docker",
   "args": ["run", "-i", "--rm", "--init", "--memory", "2g",
-           "-e", "CDP_PORT=9222", "-p", "127.0.0.1::9222", "--label", "chrome-docker.owner=nilkani06",
-           "chrome-compose:local"]
+           "-e", "CDP_PORT=9222", "-p", "127.0.0.1::9222", "--label", "chrome-devtools-mcp.owner=nilkani06",
+           "chrome-devtools-mcp:local"]
 }
 ```
 
@@ -108,8 +108,8 @@ compose から試すなら `docker compose run --rm -T --service-ports mcp`（�
 
 ```bash
 # 誰の接続が、どの番号で待っているか
-docker ps --filter label=chrome-docker.owner \
-  --format '{{.Label "chrome-docker.owner"}}  {{.Names}}  {{.Ports}}'
+docker ps --filter label=chrome-devtools-mcp.owner \
+  --format '{{.Label "chrome-devtools-mcp.owner"}}  {{.Names}}  {{.Ports}}'
 #   hermes     thirsty_mayer   127.0.0.1:32768->9222/tcp
 #   nilkani06  zealous_liskov  127.0.0.1:32769->9222/tcp
 
@@ -149,9 +149,9 @@ MCP ごと立たない。複数のセッションを持つ側（nilkani06）に�
 
 1. `docker compose build` でイメージを作る（済）。常駐の試験は 9223 のままで、9222 には触らない。
 2. `~/.claude.json` の local 登録を上の JSON に書き換える（`command` を `docker`、`args` を
-   `run -i --rm --init --memory 2g chrome-compose:local`）。
+   `run -i --rm --init --memory 2g chrome-devtools-mcp:local`）。
 3. `/quit` で立ち上げ直し、`claude mcp list` で `✔ Connected` を見る。
-4. 使ってみて `docker ps --filter ancestor=chrome-compose:local` にセッション分のコンテナが出ること、
+4. 使ってみて `docker ps --filter ancestor=chrome-devtools-mcp:local` にセッション分のコンテナが出ること、
    セッションが終わると消えることを見る。
 
 閉じ方は2段ある。セッションの終わりは何もしなくてよい。MCP は stdin が閉じると自分で Chrome を
@@ -160,7 +160,7 @@ MCP ごと立たない。複数のセッションを持つ側（nilkani06）に�
 
 セッションの途中で Chrome だけ閉じてメモリを返す（`mcp.md` §3〜4 で 9222 を使っていた役）は、
 上の「CDP をホストから使う」の口で引き継ぐ。nilkani06 はセッションが何日も続き MCP も同じだけ
-生きるので、この役は要る。手順は、`docker ps --filter label=chrome-docker.owner=nilkani06` か
+生きるので、この役は要る。手順は、`docker ps --filter label=chrome-devtools-mcp.owner=nilkani06` か
 `docker port <名前> 9222` で自分の接続の番号を引き、`http://127.0.0.1:<番号>/json/version` の
 `webSocketDebuggerUrl` に `Browser.close` を撃つ。MCP は生きたまま、次のツール呼び出しで Chrome を
 起こし直す（実測済み。上の節）。
@@ -212,7 +212,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 
 ```
 外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-compose の chrome）
-  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-compose:local（Chrome 1本、その人の全セッションで共有）
+  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-devtools-mcp:local（Chrome 1本、その人の全セッションで共有）
 ```
 
 **人 = Chrome 1つ。MCP セッションは軽い札。**
@@ -220,7 +220,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 - 札（MCP セッション）は `initialize` のたびに作る ID だけの軽いもの。コンテナは起こさない。`DELETE` か 6 時間の無使用で消える
   （数の上限は既定で無し。`GATEWAY_MAX_SESSIONS` を付けると、超えたら古いものから捨てる）。持ち主の鍵が違う札は 404。
 - バックエンド（コンテナ + chrome-devtools-mcp）は人ごとに1つ。最初に必要になったとき `docker run -i --rm --init --memory 2g
-  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-compose:local ...` で起こし、gateway が自分で `initialize` を
+  --pids-limit 512 --cap-drop ALL --security-opt no-new-privileges chrome-devtools-mcp:local ...` で起こし、gateway が自分で `initialize` を
   1回だけ済ませる。クライアントの `initialize` はこのキャッシュ（`serverInfo`、`capabilities`、版）で答え、バックエンドには流さない
   （止まっているあいだの `initialize` だけでは Chrome を起こさない）。
 - クライアントの要求は JSON-RPC の id と progressToken を振り直して同じバックエンドに流し、返事を元の HTTP 要求へ戻す。
@@ -238,7 +238,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 cp .env.example .env && chmod 600 .env     # CHROME_AGENT_MCP_TOKEN と DOCKER_GID を入れる
 docker compose up -d gateway               # profile http は名指しで自動で効く。イメージも作る
 curl -s 127.0.0.1:10703/healthz            # {"ok":true,"sessions":0,"backends":0,"inflight":0}
-docker logs -f chrome-docker-gateway       # JSON の行（バックエンドの起動・停止、札の開閉、メソッド名だけ。本文は出さない）
+docker logs -f chrome-devtools-mcp-gateway # JSON の行（バックエンドの起動・停止、札の開閉、メソッド名だけ。本文は出さない）
 docker compose build gateway && docker compose up -d gateway   # gateway.js を直したら（起こし直しで Chrome も消える）
 ```
 
@@ -302,7 +302,7 @@ docker compose --profile shared down               # 止める
 Hermes や nilkani06 から相乗りするときは、引数を全部渡して CMD を差し替える:
 
 ```bash
-docker run -i --rm --network host chrome-compose:local \
+docker run -i --rm --network host chrome-devtools-mcp:local \
   --browserUrl http://127.0.0.1:9223 \
   --no-usage-statistics --no-performance-crux
 ```

@@ -1,5 +1,5 @@
 #!/bin/sh
-# chrome-compose の入口。引数はそのまま chrome-devtools-mcp に渡す（既定は Dockerfile の CMD）。
+# chrome-devtools-mcp-compose の入口。引数はそのまま chrome-devtools-mcp に渡す（既定は Dockerfile の CMD）。
 #
 # CDP_PORT が設定されていれば、その接続の Chrome の CDP をホストから使えるようにする:
 #   1. MCP に --chromeArg=--remote-debugging-port=$CDP_PORT を足す
