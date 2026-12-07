@@ -141,7 +141,7 @@ services:
   # ---- 任意（profile http）: HTTP の MCP の入口 ----
 
   # MCP の Streamable HTTP を受け、ログインした人ごとに `docker run -i --rm chrome-devtools-mcp-compose:local` を1つ起こして
-  # stdio でつなぐ（gateway/gateway.js）。その人の MCP セッションは全部そのコンテナ（Chrome 1本）を共有する。待ち受けは 127.0.0.1:10703 だけ（前の mcp-auth-proxy が
+  # stdio でつなぐ（gateway/gateway.js）。その人の MCP セッションは全部そのコンテナ（Chrome 1本）を共有する。待ち受けは 127.0.0.1:10701 だけ（前の mcp-auth-proxy が
   # Google ログインを通した要求に AGENT_MCP_TOKEN の Bearer を付けて流す）。
   # ⚠️ コンテナを起こすために /var/run/docker.sock を渡す＝このコンテナは箱の docker を握る。
   # 起こすコマンドは固定で、クライアントの文字列は渡さない。ブラウザ（Chrome）は別のコンテナに居て、
@@ -160,9 +160,9 @@ services:
     group_add:
       - "${DOCKER_GID:-984}"
     ports:
-      - "127.0.0.1:${GATEWAY_PORT:-10703}:10703"
+      - "127.0.0.1:${GATEWAY_PORT:-10701}:10701"
     environment:
-      PORT: "10703"
+      PORT: "10701"
       HOST: 0.0.0.0
       # 空だとゲートウェイが起動しない（鍵なしで開けない）。sigbit 側の PROXY_BEARER_TOKEN（~/opt/mcp-auth-proxy-compose の
       # CHROME_AGENT_MCP_TOKEN）と同じ値にする。変数名に頭の CHROME_ を付けるのは、六世の箱のシェルに別の
@@ -201,7 +201,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch('http://127.0.0.1:10703/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+        - fetch('http://127.0.0.1:10701/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
       interval: 30s
       timeout: 5s
       retries: 3

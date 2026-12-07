@@ -213,7 +213,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 
 ```
 外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-compose の chrome）
-  ──127.0.0.1:10703──> gateway ──人ごとに1つ──> docker run -i --rm chrome-devtools-mcp-compose:local（Chrome 1本、その人の全セッションで共有）
+  ──127.0.0.1:10701──> gateway ──人ごとに1つ──> docker run -i --rm chrome-devtools-mcp-compose:local（Chrome 1本、その人の全セッションで共有）
 ```
 
 **人 = Chrome 1つ。MCP セッションは軽い札。**
@@ -255,7 +255,7 @@ Google などにログインしたまま置いておきたい人（同じ箱の�
 - ⚠️ ボリュームは gateway もコンテナも消さない。ログインを捨てるときは、その人の Chrome が止まっているときに `docker volume rm <名前>`。
 - ログインは、その人の MCP から Chrome を操作して行う（クッキーをよそから写さない。Google は別の場所で使われたセッションのクッキーを疑って切ることがある）。
 
-**実測（2026-12-07）。**2人（`nilkani06@no32.tk`、`zerozari00@no32.tk`）を並べて、127.0.0.1:10703 に直に（`X-Forwarded-Email` を付けて）繋いだ。
+**実測（2026-12-07）。**2人（`nilkani06@no32.tk`、`zerozari00@no32.tk`）を並べて、127.0.0.1:10701 に直に（`X-Forwarded-Email` を付けて）繋いだ。
 2人は別のコンテナ・別のボリュームになり、どちらの Chrome も `--user-data-dir=/home/node/chrome-profile`（`--isolated` なし）、置き場は `drwx------ node node`。
 1人目が `https://example.com/` で `document.cookie` に期限付きのクッキーを置き、2人目の同じページでは空。1人目のコンテナを `docker stop` で止めて
 次の呼び出しで起こし直すとクッキーが残っていた。`docker kill`（SIGKILL）で止めると Singleton の3つが残ったが、次の呼び出しで起きてクッキーも残っていた
@@ -265,7 +265,7 @@ Google などにログインしたまま置いておきたい人（同じ箱の�
 ```bash
 cp .env.example .env && chmod 600 .env     # CHROME_AGENT_MCP_TOKEN と DOCKER_GID を入れる
 docker compose up -d gateway               # profile http は名指しで自動で効く。イメージも作る
-curl -s 127.0.0.1:10703/healthz            # {"ok":true,"sessions":0,"backends":0,"inflight":0}
+curl -s 127.0.0.1:10701/healthz            # {"ok":true,"sessions":0,"backends":0,"inflight":0}
 docker logs -f chrome-devtools-mcp-gateway # JSON の行（バックエンドの起動・停止、札の開閉、メソッド名だけ。本文は出さない）
 docker compose build gateway && docker compose up -d gateway   # gateway.js を直したら（起こし直しで Chrome も消える）
 ```

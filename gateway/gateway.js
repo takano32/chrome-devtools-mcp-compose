@@ -44,7 +44,7 @@ const DEFAULT_MCP_ARGS = [
 ].join(' ');
 
 const cfg = {
-  port: int(process.env.PORT, 10703),
+  port: int(process.env.PORT, 10701),
   host: process.env.HOST || '0.0.0.0',
   token: process.env.AGENT_MCP_TOKEN || '',
   image: process.env.MCP_IMAGE || 'chrome-devtools-mcp-compose:local',
