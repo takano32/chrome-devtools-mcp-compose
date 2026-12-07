@@ -154,6 +154,8 @@ services:
     container_name: chrome-devtools-mcp-gateway
     restart: unless-stopped
     init: true
+    # 止めるとき、プロファイルを残す人の Chrome が書き終わって消えるのを待つ（gateway.js の STOP_GRACE_SEC 20 秒 + 余裕）
+    stop_grace_period: 40s
     # docker.sock は root:docker の 660。docker グループの番号は箱で決まる（`getent group docker`）ので .env で渡す
     group_add:
       - "${DOCKER_GID:-984}"
@@ -175,6 +177,9 @@ services:
       BACKEND_IDLE_MS: ${GATEWAY_BACKEND_IDLE_MS:-1800000}
       CALL_TIMEOUT_MS: ${GATEWAY_CALL_TIMEOUT_MS:-600000}
       CONTAINER_MEMORY: ${GATEWAY_CONTAINER_MEMORY:-2g}
+      # プロファイル（ログイン状態）を残す人。カンマ区切りのメールアドレス。その人の Chrome は人ごとの名前付きボリューム
+      # （chrome-devtools-mcp-profile-<鍵の sha256 の頭 16 桁>）をプロファイルにして起きる。空なら全員が使い捨て（README「HTTP で出す」）
+      PERSIST_USERS: ${GATEWAY_PERSIST_USERS:-}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     read_only: true

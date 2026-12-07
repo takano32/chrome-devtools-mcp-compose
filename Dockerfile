@@ -51,6 +51,11 @@ COPY --chmod=644 cdp-forward.js /usr/local/bin/cdp-forward.js
 # Chrome も MCP もこのユーザーで動くことは実測済み（user-data-dir は /tmp の下）。
 USER node
 
+# プロファイルを残す人のボリュームを付ける場所（gateway の GATEWAY_PERSIST_USERS）。空の名前付きボリュームを
+# ここに付けると、Docker がこのディレクトリの持ち主と権限（node、700）をボリュームに写す。
+# 無いところに付けると root の 755 になって、node の Chrome が書けない。
+RUN mkdir -m 700 /home/node/chrome-profile
+
 # 入口は entrypoint.sh（引数をそのまま MCP サーバに渡す。環境変数 CDP_PORT があれば、その接続の
 # Chrome の CDP をホストへ出す準備もする）。引数を渡さなければ CMD の既定＝MCP がコンテナの中で
 # 自分の Chrome を起こす（puppeteer が /opt/google/chrome/chrome を見つけるので --executablePath は

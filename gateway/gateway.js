@@ -10,6 +10,10 @@
 // なぜ人ごとか: ChatGPT のコネクタはツールを呼ぶたびに新しい MCP セッション（initialize）を開いて閉じない。
 // セッションごとに Chrome を起こすと、1回目の navigate と2回目の list_pages が別のブラウザを見てしまう。
 //
+// プロファイルを残す人（PERSIST_USERS に並べたメールアドレス）だけは、人ごとの名前付きボリュームを Chrome の
+// プロファイルに付け、--isolated を外して起こす。止めても次に同じプロファイルで起きる（ログインが残る）。
+// ボリュームの名前は鍵の sha256 から決める（鍵の文字列をそのまま名前やパスにしない）。それ以外の人は使い捨て。
+//
 // 依存なし（node の標準ライブラリだけ）。コンテナを起こすために /var/run/docker.sock が要る
 // （＝このプロセスは箱の docker を握る。起こすコマンドは固定で、クライアントの文字列は一切渡さない）。
 //
@@ -52,6 +56,10 @@ const cfg = {
   startTimeoutMs: int(process.env.START_TIMEOUT_MS, 90 * 1000),
   memory: process.env.CONTAINER_MEMORY || '2g',
   mcpArgs: (process.env.MCP_ARGS ?? DEFAULT_MCP_ARGS).split(/\s+/).filter(Boolean),
+  // プロファイルを残す人。カンマか空白で区切ったメールアドレス（大文字小文字は見ない）。'default' は入れられない
+  persistUsers: new Set((process.env.PERSIST_USERS || '').split(/[\s,]+/).map((v) => v.trim().toLowerCase()).filter((v) => v && v !== 'default')),
+  profileDir: '/home/node/chrome-profile', // イメージの中のプロファイルの置き場（Dockerfile で node の 700 に作ってある）
+  stopGraceSec: int(process.env.STOP_GRACE_SEC, 20), // プロファイルを残す人の Chrome を止めるとき、書き終わるのを待つ秒数
   maxBody: 4 * 1024 * 1024,
   keepaliveMs: 15000,
 };
@@ -69,6 +77,9 @@ const log = (event, fields = {}) => console.log(JSON.stringify({ t: new Date().t
 const idKey = (id) => JSON.stringify(id); // 1 と "1" を区別する
 const sseSafe = (s) => s.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const hash8 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 8);
+// 人のプロファイルのボリューム名。鍵の文字列は入れず、sha256 の頭 16 桁（16 進）だけ
+const profileVolume = (key) => `chrome-devtools-mcp-profile-${crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)}`;
+const persists = (key) => cfg.persistUsers.has(key);
 
 const tokenDigest = crypto.createHash('sha256').update(`Bearer ${cfg.token}`).digest();
 function authorized(req) {
@@ -165,6 +176,9 @@ function newSession(key, email) {
 // ---- バックエンド（人ごとの Chrome のコンテナ1つ）-----------------------------------------
 
 const backends = new Map(); // 鍵 -> Backend
+// 鍵 -> 止めている最中のコンテナが消えきるまでの Promise。プロファイルを残す人は、前のコンテナが消えてから次を起こす
+// （同じボリュームに Chrome が2つ付かないように）
+const stoppingBackends = new Map();
 let serverInit = null; // 最初に取れたバックエンドの initialize の結果。以後の initialize はこれで答える
 let backendCounter = 0;
 
@@ -187,6 +201,12 @@ class Backend {
       this.rejectReady = reject;
     });
     this.readyP.catch(() => {}); // 待つ人が居なくても未処理の拒否にしない
+    this.persist = persists(key);
+    const profileArgs = this.persist
+      ? ['-v', `${profileVolume(key)}:${cfg.profileDir}`, '-e', `CHROME_PROFILE_DIR=${cfg.profileDir}`, '--label', 'chrome-devtools-mcp.profile=persist']
+      : [];
+    // プロファイルを残すときは --isolated（使い捨ての user-data-dir）を外す。entrypoint.sh が --userDataDir を足す
+    const mcpArgs = this.persist ? cfg.mcpArgs.filter((a) => a !== '--isolated') : cfg.mcpArgs;
     const args = [
       'run', '-i', '--rm', '--init',
       '--name', this.name,
@@ -196,8 +216,9 @@ class Backend {
       '--security-opt', 'no-new-privileges',
       '--label', LABEL,
       '--label', `chrome-devtools-mcp.user=${hash8(key)}`,
+      ...profileArgs,
       cfg.image,
-      ...cfg.mcpArgs,
+      ...mcpArgs,
     ];
     this.child = spawn('docker', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     this.child.stdout.setEncoding('utf8');
@@ -212,7 +233,8 @@ class Backend {
     this.child.on('exit', (code, signal) => this.end(`docker run exited code=${code} signal=${signal}`));
     this.startTimer = setTimeout(() => { if (!this.ready) this.end('start timeout'); }, cfg.startTimeoutMs);
     this.startTimer.unref();
-    log('backend_start', { container: this.name, email, backends: backends.size + 1 });
+    log('backend_start', { container: this.name, email, persist: this.persist || undefined,
+      volume: this.persist ? profileVolume(key) : undefined, backends: backends.size + 1 });
     // バックエンドの initialize は gateway が1回だけ自分で行う（クライアントの initialize は流さない）
     this.initId = this.nextId++;
     this.write({
@@ -328,8 +350,20 @@ class Backend {
     }
     if (!this.ready) this.rejectReady(new Error(reason));
     try { this.child.stdin.end(); } catch { /* 既に閉じている */ }
-    // 子（docker run）が死んでいてもコンテナが残るのを避けて、名前で確実に消す
-    execFile('docker', ['rm', '-f', this.name], () => {});
+    if (this.persist) {
+      // プロファイルを残す人: stdin を閉じると MCP が Chrome を閉じる（クッキーなどを書き出す）。それを待ってから消す。
+      // docker stop は SIGTERM のあと stopGraceSec で SIGKILL。そのあと名前で確実に消す。消えきるまで次を起こさない
+      const p = new Promise((resolve) => {
+        execFile('docker', ['stop', '-t', String(cfg.stopGraceSec), this.name], { timeout: (cfg.stopGraceSec + 15) * 1000 }, () => {
+          execFile('docker', ['rm', '-f', this.name], () => resolve());
+        });
+      });
+      stoppingBackends.set(this.key, p);
+      p.then(() => { if (stoppingBackends.get(this.key) === p) stoppingBackends.delete(this.key); });
+    } else {
+      // 子（docker run）が死んでいてもコンテナが残るのを避けて、名前で確実に消す
+      execFile('docker', ['rm', '-f', this.name], () => {});
+    }
     log('backend_stop', { container: this.name, reason, backends: backends.size,
       stderr_tail: reason.startsWith('docker run exited') || reason.startsWith('initialize') ? this.stderrTail.slice(-8) : undefined });
   }
@@ -342,6 +376,10 @@ class HttpError extends Error {
 // その人のバックエンドを返す（無ければ起こす）。起動が終わるまで待つ
 async function getBackend(key, email) {
   let b = backends.get(key);
+  if ((!b || b.closed) && stoppingBackends.has(key)) {
+    await stoppingBackends.get(key); // 前のコンテナ（同じプロファイル）が消えきるのを待つ
+    b = backends.get(key); // 待つあいだに別の要求が起こしていればそれを使う
+  }
   if (!b || b.closed) {
     if (cfg.maxBackends > 0 && backends.size >= cfg.maxBackends) {
       log('backend_refused', { backends: backends.size, max: cfg.maxBackends });
@@ -549,8 +587,10 @@ async function shutdown(signal) {
   log('shutdown', { signal, backends: backends.size, sessions: sessions.size });
   server.close();
   for (const b of [...backends.values()]) b.end(`gateway ${signal}`);
-  // docker rm -f の完了を少し待つ
-  setTimeout(() => process.exit(0), 3000).unref();
+  // docker rm -f の完了を少し待つ。プロファイルを残す人のコンテナは止まりきるまで待つ（compose の stop_grace_period の内）
+  const waits = [...stoppingBackends.values()];
+  setTimeout(() => process.exit(0), waits.length ? (cfg.stopGraceSec + 5) * 1000 : 3000).unref();
+  if (waits.length) Promise.all(waits).then(() => process.exit(0));
 }
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
@@ -558,6 +598,7 @@ process.on('SIGINT', () => shutdown('SIGINT'));
 removeStale().then((n) => {
   server.listen(cfg.port, cfg.host, () => {
     log('start', { listen: `${cfg.host}:${cfg.port}`, image: cfg.image, maxSessions: cfg.maxSessions, maxBackends: cfg.maxBackends,
-      sessionTtlMs: cfg.sessionTtlMs, backendIdleMs: cfg.backendIdleMs, memory: cfg.memory, removedStale: n, mcpArgs: cfg.mcpArgs });
+      sessionTtlMs: cfg.sessionTtlMs, backendIdleMs: cfg.backendIdleMs, memory: cfg.memory, removedStale: n, mcpArgs: cfg.mcpArgs,
+      persistUsers: cfg.persistUsers.size });
   });
 });

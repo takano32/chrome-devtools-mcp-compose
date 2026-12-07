@@ -8,7 +8,18 @@
 #      （docker-proxy はコンテナの IP に繋ぎに来るので、この転送役が要る）
 #   ホスト側は `-p 127.0.0.1:$CDP_PORT:$CDP_PORT` で受ける（README「CDP をホストから使う」）。
 # CDP_PORT が無ければ何も開かない（既定）。
+#
+# CHROME_PROFILE_DIR が設定されていれば、そこを Chrome のプロファイル（--userDataDir）にする
+# （gateway が、プロファイルを残す人のボリュームをそこに付けて渡す。引数に --isolated を入れないこと）。
+# 前のコンテナが SIGKILL などで止まると、プロファイルに SingletonLock・SingletonSocket・SingletonCookie
+# が残る。中身は前のコンテナのホスト名と PID で、Chrome は「別の機械が使用中」と見て起きない。
+# このボリュームを付けるのは同時に1つのコンテナだけ（gateway が守る）なので、起きる前に消してよい。
 set -eu
+
+if [ -n "${CHROME_PROFILE_DIR:-}" ]; then
+  rm -f "$CHROME_PROFILE_DIR/SingletonLock" "$CHROME_PROFILE_DIR/SingletonSocket" "$CHROME_PROFILE_DIR/SingletonCookie"
+  set -- "$@" "--userDataDir=$CHROME_PROFILE_DIR"
+fi
 
 if [ -n "${CDP_PORT:-}" ]; then
   # stdout は MCP の stdio なので、転送役の出力は stderr にだけ流す
