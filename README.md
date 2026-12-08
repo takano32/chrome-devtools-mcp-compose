@@ -9,7 +9,7 @@ headless Google Chrome を1つのイメージに入れたもの。
 
 MCP を HTTP で出す入口（compose の profile `http` の `gateway`。下の「HTTP で出す」）もある。こちらは**ログインした人ごとに**
 同じコンテナを1つ起こし、その人の MCP セッションで共有する（人と人は分かれ、同じ人のセッション同士は同じブラウザを見る）。
-`GATEWAY_PERSIST_USERS` に並べた人だけは、Chrome のプロファイルを人ごとの名前付きボリュームに残す（ログインが止めても消えない）。
+`GATEWAY_PERSIST_USERS` に並べた人だけは、Chrome のプロファイルを人ごとのディレクトリ（`./profiles/`、版管理の外）に残す（ログインが止めても消えない）。
 
 1本のブラウザを常駐させて複数の MCP で相乗りする形も残してある（compose の profile `shared`）。
 ログイン状態を残したいときや、1本を共有したいとき用。相乗りの性質（相手のタブもクッキーも
@@ -241,22 +241,26 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 Google などにログインしたまま置いておきたい人（同じ箱のボット）は、`.env` の `GATEWAY_PERSIST_USERS` にメールアドレスを
 カンマ区切りで並べる（例 `nilkani06@no32.tk,zerozari00@no32.tk`）。並べた人の Chrome だけ、次の形で起こす。並べていない人は今まで通り使い捨て。
 
-- プロファイルは人ごとの名前付きボリューム `chrome-devtools-mcp-profile-<鍵の sha256 の頭 16 桁>`（`docker volume ls --filter name=chrome-devtools-mcp-profile-`）。
+- プロファイルは人ごとのディレクトリ `./profiles/<鍵の sha256 の頭 16 桁>`（ホストの `$PWD/profiles`。compose は `~/opt/chrome-devtools-mcp-compose` で起こす。
+  別の場所から起こすなら `.env` に `PROFILES_HOST_DIR` を絶対パスで書く）。
   名前は鍵（小文字にしたメールアドレス）から決まるので、メールアドレスの文字列をそのまま名前やパスにせず、`../` なども効かない。
-  付けるのはその人のコンテナだけ。中身は `/var/lib/docker/volumes/` の下（root だけが読める）。
-- コンテナの中では `/home/node/chrome-profile` に付く。イメージにこのディレクトリを `node` の 700 で作ってあるので、空のボリュームを付けると
-  Docker がその持ち主と権限を写す（イメージに無い場所へ付けると root の 755 になり、`node` の Chrome が書けない）。
+  付けるのはその人のコンテナだけ。持ち主は uid 1000（`node`）・モード 700 で、ホストの `takano32` からは中身が読めない（root と docker は読める）。
+- コンテナの中では `/home/node/chrome-profile` に `--mount type=bind` で付く。イメージにこのディレクトリを `node` の 700 で作ってあり、
+  ホストのディレクトリも同じ持ち主と権限にそろえる（ずれると `node` の Chrome が書けない）。gateway はディレクトリを作らない。
+  無いディレクトリを指すと `docker run` が `bind source path does not exist` で止まり、その呼び出しがエラーで返る（`-v` と違い、root の空ディレクトリを作らない）。
+  新しく並べた人のディレクトリは次で作る（sudo は要らない）：
+  `mkdir -m 700 profiles/<鍵の sha256 の頭 16 桁> && docker run --rm -v "$PWD/profiles/<鍵の sha256 の頭 16 桁>:/dst" alpine chown 1000:1000 /dst`
 - MCP の引数から `--isolated` を外し、`entrypoint.sh` が `CHROME_PROFILE_DIR` を見て `--userDataDir` を足す。
 - 前のコンテナが SIGKILL で止まると、プロファイルに `SingletonLock`・`SingletonSocket`・`SingletonCookie` が残り（中身は前のコンテナのホスト名と PID）、
   そのままだと Chrome は起きない（`Protocol error (Target.setDiscoverTargets): Target closed`）。`entrypoint.sh` が起きる前に消す。
-  同じボリュームを付けるコンテナは同時に1つだけで、gateway が前のコンテナが消えきるのを待ってから次を起こす。
+  同じディレクトリを付けるコンテナは同時に1つだけで、gateway が前のコンテナが消えきるのを待ってから次を起こす。
 - 止めるとき（無呼び出し 30 分、gateway の停止）は stdin を閉じて MCP に Chrome を閉じさせ（クッキーを書き出す）、`docker stop -t 20`
   （秒数は gateway.js の `STOP_GRACE_SEC`、既定 20）で待ってから消す。compose の `stop_grace_period` は 40 秒。
-- ⚠️ ボリュームは gateway もコンテナも消さない。ログインを捨てるときは、その人の Chrome が止まっているときに `docker volume rm <名前>`。
+- ⚠️ ディレクトリは gateway もコンテナも消さない。ログインを捨てるときは、その人の Chrome が止まっているときに、そのディレクトリを手で消す（`rm -rf` は人が撃つ）。
 - ログインは、その人の MCP から Chrome を操作して行う（クッキーをよそから写さない。Google は別の場所で使われたセッションのクッキーを疑って切ることがある）。
 
 **実測（2026-12-07）。**2人（`nilkani06@no32.tk`、`zerozari00@no32.tk`）を並べて、127.0.0.1:10701 に直に（`X-Forwarded-Email` を付けて）繋いだ。
-2人は別のコンテナ・別のボリュームになり、どちらの Chrome も `--user-data-dir=/home/node/chrome-profile`（`--isolated` なし）、置き場は `drwx------ node node`。
+2人は別のコンテナ・別のディレクトリになり、どちらの Chrome も `--user-data-dir=/home/node/chrome-profile`（`--isolated` なし）、置き場は `drwx------ node node`。
 1人目が `https://example.com/` で `document.cookie` に期限付きのクッキーを置き、2人目の同じページでは空。1人目のコンテナを `docker stop` で止めて
 次の呼び出しで起こし直すとクッキーが残っていた。`docker kill`（SIGKILL）で止めると Singleton の3つが残ったが、次の呼び出しで起きてクッキーも残っていた
 （同じプロファイルの写しを `entrypoint.sh` を通さずに起こすと、上の `Target closed` で起きなかった）。gateway を `docker compose restart` しても、
@@ -457,7 +461,7 @@ Chrome 版と Debian の chromium 版（同じ 156.0.8078.47）で結果は同�
   （この文字列は Chromium でも同じ。製品名は `navigator.userAgentData.brands` に
   `Google Chrome` が出ることで見分けた）。
 - 常駐の `--user-data-dir` は `/tmp/chrome-profile`。コンテナを作り直すとログイン状態などは消える。
-  残したいものが出てきたら named volume に移す。
+  残したいものが出てきたら、名前付きボリュームではなくホストのディレクトリに `--mount type=bind` で付ける（「プロファイルを残す人」と同じ形）。
 - 常駐の `--renderer-process-limit=4` と `--js-flags=--max-old-space-size=512` は「1 と 256」から
   上げた。1 だと全タブが1レンダラに乗って片方の重いページがもう片方を巻き込み、256 だと重い SPA で
   `Out of Memory` になるため。

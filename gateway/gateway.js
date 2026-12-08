@@ -10,9 +10,10 @@
 // なぜ人ごとか: ChatGPT のコネクタはツールを呼ぶたびに新しい MCP セッション（initialize）を開いて閉じない。
 // セッションごとに Chrome を起こすと、1回目の navigate と2回目の list_pages が別のブラウザを見てしまう。
 //
-// プロファイルを残す人（PERSIST_USERS に並べたメールアドレス）だけは、人ごとの名前付きボリュームを Chrome の
-// プロファイルに付け、--isolated を外して起こす。止めても次に同じプロファイルで起きる（ログインが残る）。
-// ボリュームの名前は鍵の sha256 から決める（鍵の文字列をそのまま名前やパスにしない）。それ以外の人は使い捨て。
+// プロファイルを残す人（PERSIST_USERS に並べたメールアドレス）だけは、人ごとのディレクトリ（PROFILES_HOST_DIR の下、
+// 名前は鍵の sha256 の頭 16 桁）を Chrome のプロファイルにバインドして、--isolated を外して起こす。
+// 止めても次に同じプロファイルで起きる（ログインが残る）。ディレクトリの名前は鍵の sha256 から決める
+// （鍵の文字列をそのまま名前やパスにしない）。それ以外の人は使い捨て。
 //
 // 依存なし（node の標準ライブラリだけ）。コンテナを起こすために /var/run/docker.sock が要る
 // （＝このプロセスは箱の docker を握る。起こすコマンドは固定で、クライアントの文字列は一切渡さない）。
@@ -23,6 +24,7 @@
 'use strict';
 const http = require('node:http');
 const crypto = require('node:crypto');
+const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
 
 const int = (v, d) => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : d);
@@ -58,6 +60,9 @@ const cfg = {
   mcpArgs: (process.env.MCP_ARGS ?? DEFAULT_MCP_ARGS).split(/\s+/).filter(Boolean),
   // プロファイルを残す人。カンマか空白で区切ったメールアドレス（大文字小文字は見ない）。'default' は入れられない
   persistUsers: new Set((process.env.PERSIST_USERS || '').split(/[\s,]+/).map((v) => v.trim().toLowerCase()).filter((v) => v && v !== 'default')),
+  // プロファイルを残す人のディレクトリを置く、箱の上の絶対パス（docker run に渡すので、gateway の中のパスではない）。
+  // 既定は compose を起こした場所の ./profiles（compose.yml の PROFILES_HOST_DIR）
+  profilesHostDir: process.env.PROFILES_HOST_DIR || '',
   profileDir: '/home/node/chrome-profile', // イメージの中のプロファイルの置き場（Dockerfile で node の 700 に作ってある）
   stopGraceSec: int(process.env.STOP_GRACE_SEC, 20), // プロファイルを残す人の Chrome を止めるとき、書き終わるのを待つ秒数
   maxBody: 4 * 1024 * 1024,
@@ -72,13 +77,17 @@ if (!cfg.token) {
   console.error('AGENT_MCP_TOKEN is required (refusing to start without auth)');
   process.exit(2);
 }
+if (cfg.persistUsers.size > 0 && !path.isAbsolute(cfg.profilesHostDir)) {
+  console.error('PROFILES_HOST_DIR must be an absolute host path when PERSIST_USERS is set (refusing to start)');
+  process.exit(2);
+}
 
 const log = (event, fields = {}) => console.log(JSON.stringify({ t: new Date().toISOString(), event, ...fields }));
 const idKey = (id) => JSON.stringify(id); // 1 と "1" を区別する
 const sseSafe = (s) => s.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
 const hash8 = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 8);
-// 人のプロファイルのボリューム名。鍵の文字列は入れず、sha256 の頭 16 桁（16 進）だけ
-const profileVolume = (key) => `chrome-devtools-mcp-profile-${crypto.createHash('sha256').update(key).digest('hex').slice(0, 16)}`;
+// 人のプロファイルのディレクトリ名。鍵の文字列は入れず、sha256 の頭 16 桁（16 進）だけ
+const profileId = (key) => crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
 const persists = (key) => cfg.persistUsers.has(key);
 
 const tokenDigest = crypto.createHash('sha256').update(`Bearer ${cfg.token}`).digest();
@@ -202,8 +211,10 @@ class Backend {
     });
     this.readyP.catch(() => {}); // 待つ人が居なくても未処理の拒否にしない
     this.persist = persists(key);
+    // --mount（-v と違い、無いソースのディレクトリを作らない）。無ければ起きずに止まり、理由が返る（README「プロファイルを残す人」）
     const profileArgs = this.persist
-      ? ['-v', `${profileVolume(key)}:${cfg.profileDir}`, '-e', `CHROME_PROFILE_DIR=${cfg.profileDir}`, '--label', 'chrome-devtools-mcp.profile=persist']
+      ? ['--mount', `type=bind,source=${path.join(cfg.profilesHostDir, profileId(key))},target=${cfg.profileDir}`,
+        '-e', `CHROME_PROFILE_DIR=${cfg.profileDir}`, '--label', 'chrome-devtools-mcp.profile=persist']
       : [];
     // プロファイルを残すときは --isolated（使い捨ての user-data-dir）を外す。entrypoint.sh が --userDataDir を足す
     const mcpArgs = this.persist ? cfg.mcpArgs.filter((a) => a !== '--isolated') : cfg.mcpArgs;
@@ -234,7 +245,7 @@ class Backend {
     this.startTimer = setTimeout(() => { if (!this.ready) this.end('start timeout'); }, cfg.startTimeoutMs);
     this.startTimer.unref();
     log('backend_start', { container: this.name, email, persist: this.persist || undefined,
-      volume: this.persist ? profileVolume(key) : undefined, backends: backends.size + 1 });
+      profile: this.persist ? profileId(key) : undefined, backends: backends.size + 1 });
     // バックエンドの initialize は gateway が1回だけ自分で行う（クライアントの initialize は流さない）
     this.initId = this.nextId++;
     this.write({
