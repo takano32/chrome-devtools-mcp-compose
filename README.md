@@ -322,6 +322,26 @@ gateway の不具合ではなく、データセンターの IP への Google の
 **まだ確かめていないこと。**Google でログインした実クライアント（ChatGPT など）からの接続。sigbit を通した SSE の流れ方
 （手元の curl と SDK は gateway に直接）。`roots/list` などサーバーからの要求を返すクライアント。
 
+### Google にログインする（X11）
+
+プロファイルを残す人（`GATEWAY_PERSIST_USERS`）の Chrome に、人の手で Google などにログインさせる。パスワードは窓に直に打ち、スクリプトも AI も通らない。
+`login.sh` がその人の Chrome を画面つきで起こし、画面は `ssh -X` の X11 転送で手元に出る。
+
+```bash
+ssh -X <この箱>                                  # 手元の画面に出すので -X か -Y（手元に X が要る）
+cd ~/opt/chrome-devtools-mcp-compose
+./login.sh nilkani06@no32.tk                     # なの。坂本さんは zerozari00@no32.tk、自分のぶんは自分のアドレスで
+```
+
+窓が開いたら accounts.google.com でログインし、終わったら窓を閉じる（コンテナが消える）。2段階認証は手元の端末で通す。
+
+- 引数のアドレスが `GATEWAY_PERSIST_USERS` に無ければ断る。その人の gateway のコンテナ（ラベル `chrome-devtools-mcp.user`）が動いていれば止め、窓を閉じたあとは次の MCP 呼び出しで gateway が起こし直す（ほかの人のコンテナには触らない）。
+- 窓の Chrome は同じイメージで（`Dockerfile.login` で `libx11-xcb1` だけ足した `chrome-devtools-mcp-compose:login`。headed の Chrome が `libX11-xcb.so.1` を開けず起動直後に落ちるため。無ければ初回に作る）、プロファイルを `/home/node/chrome-profile` に付け、uid 1000 のまま `--network host` で `DISPLAY`（`localhost:10.0` の形）に繋ぐ。
+  xauth の cookie は一時ファイルに写して付け、終わると消す。`--cap-drop ALL`、`no-new-privileges`、メモリ 2g、pids 512 は gateway と同じ。
+- 残っていた `SingletonLock` などはコンテナの中で消してから起こす。窓を閉じたあとはロックは残らない。
+- 確かめ方: 窓を閉じたあと、その人の MCP の `new_page`（`https://myaccount.google.com`）でログイン済みの画面になるか見て、`close_page` で閉じる。
+- ⚠️ ログインの間、その人の gateway の Chrome は止まる（開いていたタブは消える）。
+
 ## 任意: 常駐ブラウザに相乗りする（profile `shared`）
 
 ```bash
