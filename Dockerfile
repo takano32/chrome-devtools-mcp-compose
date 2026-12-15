@@ -3,7 +3,7 @@
 # 常駐ブラウザに相乗りする形は compose の profile "shared"（任意）。
 # Chrome は Google の apt リポジトリから入れる。arm64 の google-chrome-stable も配られている
 # （2026-10-25 に dists/stable/Release の Architectures: amd64 arm64 を確認）。
-FROM node:24-bookworm-slim
+FROM node:26-bookworm-slim
 
 # ビルド中だけ対話を切る（ENV だと実行時の環境にも残るので ARG にする）
 ARG DEBIAN_FRONTEND=noninteractive
@@ -36,13 +36,6 @@ RUN apt-get update \
 ARG MCP_VERSION=
 RUN npm install -g "chrome-devtools-mcp@${MCP_VERSION:-latest}" \
  && npm cache clean --force
-
-# 実行系は bun。node:24 の土台（Chrome、uid 1000 の node、プロファイルの置き場）はそのままにして、bun を1本足し、
-# node をそれへの symlink にする（entrypoint.sh も chrome-devtools-mcp の `#!/usr/bin/env node` も、そのまま bun で走る）。
-# npm は上の層で使い終わっている。node の名前で bun を呼ぶと `node --version` は通らない（`node -e` やスクリプトは走る）。
-# bun の版は下の札（oven/bun の Debian の札）を書き換えて上げる。
-COPY --from=oven/bun:1.4.5-debian /usr/local/bin/bun /usr/local/bin/bun
-RUN ln -sf /usr/local/bin/bun /usr/local/bin/node
 
 # 入口のスクリプトと、CDP をホストへ出すときの転送役（どちらも依存なし）
 COPY --chmod=755 entrypoint.sh /usr/local/bin/chrome-devtools-mcp-entrypoint
