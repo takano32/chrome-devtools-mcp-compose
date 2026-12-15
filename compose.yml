@@ -17,9 +17,8 @@ services:
     build:
       context: .
       args:
-        # どちらも空なら最新。固定したいときだけ .env に書く（Dockerfile 参照）
+        # 空なら最新。固定したいときだけ .env に書く（Dockerfile 参照）
         MCP_VERSION: ${MCP_VERSION:-}
-        CHROME_VERSION: ${CHROME_VERSION:-}
     image: chrome-devtools-mcp-compose:local
     stdin_open: true
     # PID 1 を docker-init にして、孤児の回収と SIGTERM の配達を任せる

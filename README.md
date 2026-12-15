@@ -39,11 +39,7 @@ docker run --rm chrome-devtools-mcp-compose:local --version                     
 ```
 
 版は固定しない。Chrome は Google のリポジトリの stable、chrome-devtools-mcp は npm の latest が入る。
-固定したいときだけ `.env` に `CHROME_VERSION=158.0.8127.107-1` や `MCP_VERSION=1.15.0` を書くか、
-`docker compose build --build-arg CHROME_VERSION=158.0.8127.107-1 --build-arg MCP_VERSION=1.15.0 mcp` で渡す。
-固定した Chrome は apt の索引（最新版しか載らない）でなく Google の pool から .deb を直に取るので、古い版でも pool に残っていれば作れる
-（⚠️ その .deb は apt の索引の署名で確かめられない。pool から消えた版はビルドが止まる）。
-プロファイルを残す人のプロファイルは、作った Chrome より古い Chrome では開けない（Chrome は下げられない）ので、版を上げるのは人が決める。
+chrome-devtools-mcp の版を固定したいときだけ `.env` に `MCP_VERSION=1.12.0` を書く（Dockerfile のコメント参照）。
 
 更新を取り込むには `--no-cache` が要る。apt の層も npm の層もビルドキャッシュに残るので、
 `docker compose build` だけでは新しい版が入らない:
@@ -463,7 +459,7 @@ Chrome 版と Debian の chromium 版（同じ 156.0.8078.47）で結果は同�
   `Dockerfile`（node + bun（`node` は bun への symlink）+ 公式 `docker:29-cli` の静的バイナリ）
 - `compose.yml`: `mcp`（既定。接続ごとに起こす）、`gateway`（profile `http`。HTTP の入口）、`chrome`（profile `shared`。
   常駐、CDP を 127.0.0.1:9223 に公開）、`mcp-shared`（profile `shared`。常駐に相乗り）
-- `.env`: `CDP_PORT`（常駐の CDP ポート）。版を固定したいときだけ `CHROME_VERSION` と
+- `.env`: `CDP_PORT`（常駐の CDP ポート）。版を固定したいときだけ
   `MCP_VERSION` を足す（既定は空＝最新）。gateway を使うなら `CHROME_AGENT_MCP_TOKEN` と `DOCKER_GID`（`.env.example`）。
   変数名の頭が `CHROME_` なのは、compose がシェルの環境変数を `.env` より先に読むため（六世の箱のシェルには別の
   `AGENT_MCP_TOKEN` があり、素の名前だと別の鍵が入った。2026-12-03 に踏んだ）

@@ -12,13 +12,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 # bookworm の apt（2.6）は armored の鍵をそのまま読めるので gnupg は要らない。
 ADD --chmod=644 https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc
 
-# Chrome の版。空なら apt の最新（Google のリポジトリにある stable）。固定したいときは
-# compose / .env の CHROME_VERSION に `158.0.8127.107-1` の形で渡す。
-# 固定した版は apt の索引（最新版しか載らない）でなく、Google の pool から .deb を https で直に取る
-# （古い版も pool に残っている。2026-12-15 に 158.0.8127.107-1 の arm64 を取れた）。⚠️ この .deb は apt の索引の
-# 署名で確かめられない（https の dl.google.com を信じるだけ）。pool から消えた版はビルドが止まる。
 # 入っている版は `docker run --rm --entrypoint /opt/google/chrome/chrome chrome-devtools-mcp-compose:local --version`。
-ARG CHROME_VERSION=
 
 # 1. ca-certificates: Google のリポジトリは https なので先に Debian のミラー（http）から入れる
 # 2. /etc/default/google-chrome: deb の postinst が自分のリポジトリ設定（google-chrome.sources）
@@ -31,18 +25,13 @@ RUN apt-get update \
       > /etc/apt/sources.list.d/google.list \
  && echo 'repo_add_once="false"' > /etc/default/google-chrome \
  && apt-get update \
- && if [ -n "$CHROME_VERSION" ]; then \
-      node -e 'fetch(process.argv[1]).then(async (r) => { if (!r.ok) throw new Error(`${r.status} ${r.url}`); require("node:fs").writeFileSync("/tmp/chrome.deb", Buffer.from(await r.arrayBuffer())); })' \
-        "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_VERSION}_$(dpkg --print-architecture).deb" \
-      && apt-get install -y --no-install-recommends /tmp/chrome.deb fonts-noto-cjk \
-      && rm /tmp/chrome.deb; \
-    else \
-      apt-get install -y --no-install-recommends google-chrome-stable fonts-noto-cjk; \
-    fi \
+ && apt-get install -y --no-install-recommends \
+      google-chrome-stable \
+      fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 
 # chrome-devtools-mcp の版。空なら npm の latest。固定したいときは compose / .env の
-# MCP_VERSION に `1.12.0` の形で渡す（CHROME_VERSION と同じ流儀）。
+# MCP_VERSION に `1.12.0` の形で渡す。
 # ⚠️ npm の層もビルドキャッシュに残るので、最新を取り込むには `docker compose build --no-cache`。
 ARG MCP_VERSION=
 RUN npm install -g "chrome-devtools-mcp@${MCP_VERSION:-latest}" \
