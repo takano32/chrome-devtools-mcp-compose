@@ -335,6 +335,8 @@ cd ~/opt/chrome-devtools-mcp-compose
 
 窓が開いたら accounts.google.com でログインし、終わったら窓を閉じる（コンテナが消える）。2段階認証は手元の端末で通す。
 
+どの人の窓でも、ログインする Google アカウントは takano32@gmail.com（Google アカウントは1つだけ。なのと坂本さんの Chrome からも takano32 のアカウントを使う）（takano32 判断）。
+
 - 引数のアドレスが `GATEWAY_PERSIST_USERS` に無ければ断る。その人の gateway のコンテナ（ラベル `chrome-devtools-mcp.user`）が動いていれば止め、窓を閉じたあとは次の MCP 呼び出しで gateway が起こし直す（ほかの人のコンテナには触らない）。
 - 窓の Chrome は同じイメージで（`Dockerfile.login` で `libx11-xcb1` だけ足した `chrome-devtools-mcp-compose:login`。headed の Chrome が `libX11-xcb.so.1` を開けず起動直後に落ちるため。無ければ初回に作る）、プロファイルを `/home/node/chrome-profile` に付け、uid 1000 のまま `--network host` で `DISPLAY`（`localhost:10.0` の形）に繋ぐ。
   xauth の cookie は一時ファイルに写して付け、終わると消す。`--cap-drop ALL`、`no-new-privileges`、メモリ 2g、pids 512 は gateway と同じ。
