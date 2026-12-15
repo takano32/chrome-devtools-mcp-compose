@@ -13,9 +13,10 @@ ARG DEBIAN_FRONTEND=noninteractive
 ADD --chmod=644 https://dl.google.com/linux/linux_signing_key.pub /etc/apt/keyrings/google-chrome.asc
 
 # Chrome の版。空なら apt の最新（Google のリポジトリにある stable）。固定したいときは
-# compose / .env の CHROME_VERSION に `156.0.8078.47-1` の形で渡す。
-# ⚠️ Google のリポジトリも最新版しか置かないので、固定した版が次の更新で消えるとビルドが
-# 止まる（止まるのは意図＝版を上げる判断を人がする）。
+# compose / .env の CHROME_VERSION に `158.0.8127.107-1` の形で渡す。
+# 固定した版は apt の索引（最新版しか載らない）でなく、Google の pool から .deb を https で直に取る
+# （古い版も pool に残っている。2026-12-15 に 158.0.8127.107-1 の arm64 を取れた）。⚠️ この .deb は apt の索引の
+# 署名で確かめられない（https の dl.google.com を信じるだけ）。pool から消えた版はビルドが止まる。
 # 入っている版は `docker run --rm --entrypoint /opt/google/chrome/chrome chrome-devtools-mcp-compose:local --version`。
 ARG CHROME_VERSION=
 
@@ -30,9 +31,14 @@ RUN apt-get update \
       > /etc/apt/sources.list.d/google.list \
  && echo 'repo_add_once="false"' > /etc/default/google-chrome \
  && apt-get update \
- && apt-get install -y --no-install-recommends \
-      "google-chrome-stable${CHROME_VERSION:+=$CHROME_VERSION}" \
-      fonts-noto-cjk \
+ && if [ -n "$CHROME_VERSION" ]; then \
+      node -e 'fetch(process.argv[1]).then(async (r) => { if (!r.ok) throw new Error(`${r.status} ${r.url}`); require("node:fs").writeFileSync("/tmp/chrome.deb", Buffer.from(await r.arrayBuffer())); })' \
+        "https://dl.google.com/linux/chrome/deb/pool/main/g/google-chrome-stable/google-chrome-stable_${CHROME_VERSION}_$(dpkg --print-architecture).deb" \
+      && apt-get install -y --no-install-recommends /tmp/chrome.deb fonts-noto-cjk \
+      && rm /tmp/chrome.deb; \
+    else \
+      apt-get install -y --no-install-recommends google-chrome-stable fonts-noto-cjk; \
+    fi \
  && rm -rf /var/lib/apt/lists/*
 
 # chrome-devtools-mcp の版。空なら npm の latest。固定したいときは compose / .env の
@@ -41,6 +47,13 @@ RUN apt-get update \
 ARG MCP_VERSION=
 RUN npm install -g "chrome-devtools-mcp@${MCP_VERSION:-latest}" \
  && npm cache clean --force
+
+# 実行系は bun。node:24 の土台（Chrome、uid 1000 の node、プロファイルの置き場）はそのままにして、bun を1本足し、
+# node をそれへの symlink にする（entrypoint.sh も chrome-devtools-mcp の `#!/usr/bin/env node` も、そのまま bun で走る）。
+# npm は上の層で使い終わっている。node の名前で bun を呼ぶと `node --version` は通らない（`node -e` やスクリプトは走る）。
+# bun の版は下の札（oven/bun の Debian の札）を書き換えて上げる。
+COPY --from=oven/bun:1.4.5-debian /usr/local/bin/bun /usr/local/bin/bun
+RUN ln -sf /usr/local/bin/bun /usr/local/bin/node
 
 # 入口のスクリプトと、CDP をホストへ出すときの転送役（どちらも依存なし）
 COPY --chmod=755 entrypoint.sh /usr/local/bin/chrome-devtools-mcp-entrypoint

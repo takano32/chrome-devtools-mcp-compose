@@ -16,6 +16,10 @@ MCP を HTTP で出す入口（compose の profile `http` の `gateway`。下の
 見える）は下の「常駐ブラウザに相乗りする」を読んでから使う。
 
 本家リポジトリは clone も改変もしない。`npm install -g chrome-devtools-mcp@latest` で入れるだけ。
+JS の実行系は bun。土台は `node:24-bookworm-slim` のまま、`oven/bun:1.4.5-debian` の `bun` を1本写して
+`/usr/local/bin/node` をそれへの symlink にしてある（本体も gateway も）。`entrypoint.sh`、chrome-devtools-mcp の
+`#!/usr/bin/env node`、compose の healthcheck の `node -e` は書き換えずにそのまま bun で走る。npm はビルドの層で使い終わっている。
+⚠️ `node --version` は bun がエラーにする（`node -e` とスクリプトは走る）。bun の版は2つの Dockerfile の `oven/bun:<版>-debian` の札で上げる。
 Chrome は Google の apt リポジトリの `google-chrome-stable`（arm64 版が 2026-10-25 時点で配られている。
 `dists/stable/Release` の `Architectures: amd64 arm64` で確認）。
 
@@ -35,9 +39,11 @@ docker run --rm chrome-devtools-mcp-compose:local --version                     
 ```
 
 版は固定しない。Chrome は Google のリポジトリの stable、chrome-devtools-mcp は npm の latest が入る。
-固定したいときだけ `.env` に `CHROME_VERSION=156.0.8078.47-1` や `MCP_VERSION=1.12.0` を書く
-（Dockerfile のコメント参照。Google のリポジトリも最新版しか置かないので、固定した Chrome の版は
-次の更新で消え、ビルドが止まる）。
+固定したいときだけ `.env` に `CHROME_VERSION=158.0.8127.107-1` や `MCP_VERSION=1.15.0` を書くか、
+`docker compose build --build-arg CHROME_VERSION=158.0.8127.107-1 --build-arg MCP_VERSION=1.15.0 mcp` で渡す。
+固定した Chrome は apt の索引（最新版しか載らない）でなく Google の pool から .deb を直に取るので、古い版でも pool に残っていれば作れる
+（⚠️ その .deb は apt の索引の署名で確かめられない。pool から消えた版はビルドが止まる）。
+プロファイルを残す人のプロファイルは、作った Chrome より古い Chrome では開けない（Chrome は下げられない）ので、版を上げるのは人が決める。
 
 更新を取り込むには `--no-cache` が要る。apt の層も npm の層もビルドキャッシュに残るので、
 `docker compose build` だけでは新しい版が入らない:
@@ -65,7 +71,7 @@ docker run -i --rm --init --memory 2g \
   ホストから使う」）。要らなければ両方外す。外せばポートは何も開かない。
 - `--label chrome-devtools-mcp.owner=<呼び出し元>`: 誰の接続かを後から見分けるため（名前は Docker が付ける）。
 - `--shm-size` は要らない（MCP が Chrome に `--disable-dev-shm-usage` を渡す）。`--user` も要らない
-  （イメージが `node` で動く）。
+  （イメージが `node`（uid 1000）で動く）。
 - 足しても動くことを確かめたもの: `--cap-drop ALL --security-opt no-new-privileges --pids-limit 512`。
 
 Hermes の登録例:
@@ -101,7 +107,7 @@ compose から試すなら `docker compose run --rm -T --service-ports mcp`（�
 
 接続ごとの Chrome は、コンテナの中の 127.0.0.1 にしか待たない。`CDP_PORT` を与えると
 `entrypoint.sh` が Chrome に `--remote-debugging-port=$CDP_PORT` を足し、`cdp-forward.js`
-（node の `net` だけの素通し。依存なし）がコンテナの外向き IP の同じ番号で待って 127.0.0.1 へ流す。
+（`node:net` だけの素通し。依存なし。bun で走る）がコンテナの外向き IP の同じ番号で待って 127.0.0.1 へ流す。
 ホスト側は `-p 127.0.0.1::9222` で受ける。**ホストの番号は Docker が選ぶ**（既定。接続ごとに
 別の番号になるので、何本起こしてもぶつからない）。127.0.0.1 にしか出さないので、箱の外からは触れない。
 
@@ -202,6 +208,15 @@ MCP がファイルを書くツール（`take_screenshot` の `filePath`、`perf
   （9224、9225）と動的な番号（32768、32769）の両方で、ホストから `/json/version` と ws 接続が通った。
   `Host: <コンテナ名>:9224` のように IP でも localhost でもない Host を付けると 500（Chrome の検査）。
 
+### 実測（2026-12-15、node から bun へ）
+
+同じ Chrome 158.0.8127.107 と chrome-devtools-mcp 1.15.0 で、node 24 の版と bun 1.4.5 の版に同じ操作を撃った（各3回）。
+MCP の接続、`tools/list`（33 本）、`new_page`（example.com）、`take_snapshot`、`take_screenshot`（同じ 148,725 バイト）、
+`evaluate_script` の UA、`CDP_PORT` でホストからの `/json/version` は全部同じ。最初のページまで node 2.1〜3.1 秒、bun 2.3〜3.5 秒。
+MCP のプロセスの RSS は node 146〜151MB、bun 164〜165MB、コンテナ全体は 254〜344MB と 275〜288MB で差は揺れの内。
+`check-login.py` は3人のプロファイルの写しでどちらも同じ答え。gateway（bun）も SSE・JSON・ping・DELETE・401・プロファイルを残す人で同じに動いた。
+入れ替える前の node の版はタグ `:node-prev` と `:gateway-node-prev` に残してある（戻すときは `docker tag` で `:local`・`:gateway` に戻し、`docker compose up -d gateway`）。
+
 ## 任意: HTTP で出す（profile `http` の `gateway`）
 
 chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio しか話せない。`--help` に transport・port・host の引数が無く、
@@ -209,7 +224,7 @@ chrome-devtools-mcp 1.15.0（2026-12-03 時点の npm の latest）は stdio し
 （同梱の MCP SDK には HTTP のトランスポートのクラスもあるが使っていない。`daemon.js` の `createServer` は
 `chrome-devtools` CLI のデーモンが使う `node:net` のソケットで、MCP の HTTP ではない）。
 外のエージェント（ChatGPT、Gemini、Claude のコネクタ）は HTTP の MCP しか繋げないので、間に立てる口が
-`gateway/gateway.js`（依存なしの node。MCP の Streamable HTTP を受けて stdio に変える）。
+`gateway/gateway.js`（依存なし。node の標準ライブラリだけで書いてあり、bun で走る。MCP の Streamable HTTP を受けて stdio に変える）。
 
 ```
 外のエージェント ──https──> Caddy ──> sigbit（Google ログイン。~/opt/mcp-auth-proxy-compose の chrome）
@@ -288,7 +303,7 @@ docker0 ブリッジと外向きの IP、`gateway` のプロセス。
 - `Authorization: Bearer <CHROME_AGENT_MCP_TOKEN>` が合わない要求は 401。トークンが空だと gateway は起動しない。
   sigbit の `PROXY_BEARER_TOKEN` と同じ値にする。sigbit が Google ログインを通した要求にだけ付ける。
 - ⚠️ **gateway は `/var/run/docker.sock` を握る**（人ごとにコンテナを起こすため）＝箱の docker の root と同じ権限。
-  起こすコマンドは固定で、クライアントの文字列は渡さない。依存は node の標準ライブラリと docker の CLI だけ
+  起こすコマンドは固定で、クライアントの文字列は渡さない。依存は node の標準ライブラリ（bun で走る）と docker の CLI だけ
   （supergateway のような npm の木は入れていない）。ブラウザ（Chrome）は別のコンテナに居るので、gateway にも docker.sock にも届かない。
   gateway 自身は非 root、`read_only`、`cap_drop: ALL`、`no-new-privileges`。待ち受けは 127.0.0.1 だけ。
 - 各 Chrome の MCP に `--no-file-navigations`（file: への遷移を止める）と、`--blockedUrlPattern` でクラウドのメタデータ
@@ -437,15 +452,15 @@ Chrome 版と Debian の chromium 版（同じ 156.0.8078.47）で結果は同�
 
 - イメージ: 名前はどちらもリポジトリの名前（`chrome-devtools-mcp-compose`）で、タグで分ける。本体（`Dockerfile`）が `:local`、
   gateway（`gateway/Dockerfile`）が `:gateway`。役割や足した物を名前に入れると、増えるたびに名前が変わるため。
-- `Dockerfile`: `node:24-bookworm-slim` + Google Chrome（Google の apt リポジトリ。署名鍵は
+- `Dockerfile`: `node:24-bookworm-slim` + bun（`node` は bun への symlink）+ Google Chrome（Google の apt リポジトリ。署名鍵は
   `/etc/apt/keyrings/google-chrome.asc` に置き `signed-by` でそのリポジトリにだけ使う）
   + `chrome-devtools-mcp`。実行ユーザーは `node`（uid 1000）。ENTRYPOINT は `entrypoint.sh`、
   CMD は「自分で Chrome を起こす」既定の引数。
 - `entrypoint.sh`: 引数を MCP に渡す。`CDP_PORT` があれば Chrome にポートを足し、`cdp-forward.js` を起こす。
   `CHROME_PROFILE_DIR` があれば、そこに残った Singleton のロックを消して `--userDataDir` に足す（gateway のプロファイルを残す人）。
-- `cdp-forward.js`: コンテナの外向き IP から 127.0.0.1 の CDP への素通し（node の `net` のみ）。
+- `cdp-forward.js`: コンテナの外向き IP から 127.0.0.1 の CDP への素通し（`node:net` のみ。bun で走る）。
 - `gateway/`: `gateway.js`（MCP の Streamable HTTP ⇄ 人ごとの `docker run -i --rm`。依存なし）と、その
-  `Dockerfile`（node + 公式 `docker:29-cli` の静的バイナリ）
+  `Dockerfile`（node + bun（`node` は bun への symlink）+ 公式 `docker:29-cli` の静的バイナリ）
 - `compose.yml`: `mcp`（既定。接続ごとに起こす）、`gateway`（profile `http`。HTTP の入口）、`chrome`（profile `shared`。
   常駐、CDP を 127.0.0.1:9223 に公開）、`mcp-shared`（profile `shared`。常駐に相乗り）
 - `.env`: `CDP_PORT`（常駐の CDP ポート）。版を固定したいときだけ `CHROME_VERSION` と
