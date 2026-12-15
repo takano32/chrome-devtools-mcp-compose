@@ -340,6 +340,7 @@ cd ~/opt/chrome-devtools-mcp-compose
   xauth の cookie は一時ファイルに写して付け、終わると消す。`--cap-drop ALL`、`no-new-privileges`、メモリ 2g、pids 512 は gateway と同じ。
 - 残っていた `SingletonLock` などはコンテナの中で消してから起こす。窓を閉じたあとはロックは残らない。
 - 確かめ方: 窓を閉じたあと、その人の MCP の `new_page`（`https://myaccount.google.com`）でログイン済みの画面になるか見て、`close_page` で閉じる。
+  `python3 check-login.py <メールアドレス> …` は、その人のプロファイルで Chrome を1回だけ起こして同じページを開き、どのアカウントでログインしているか（メールアドレスだけ）を出す。その人の gateway の Chrome が動いているときは、同じプロファイルを2つで開かないよう起こさずに断る。
 - ⚠️ ログインの間、その人の gateway の Chrome は止まる（開いていたタブは消える）。
 
 ## 任意: 常駐ブラウザに相乗りする（profile `shared`）
